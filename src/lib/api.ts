@@ -30,6 +30,7 @@ export interface Settings {
   sync_token: string;
   reminder_times: string[];
   report_time: string;
+  reminder_sound: "notification" | "ringtone" | "alarm" | "silent";
 }
 
 export type DayStatus = "pending" | "done" | "skipped";

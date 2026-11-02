@@ -48,6 +48,8 @@ pub struct Settings {
     pub reminder_times: Vec<String>,
     /// Phone: local time (HH:MM) when the day report is sent to the server.
     pub report_time: String,
+    /// Phone: reminder sound - "notification" (default), "ringtone", "alarm" or "silent".
+    pub reminder_sound: String,
 }
 
 impl Default for Settings {
@@ -74,6 +76,7 @@ impl Default for Settings {
             sync_token: String::new(),
             reminder_times: vec!["10:00".into(), "18:00".into()],
             report_time: "22:00".into(),
+            reminder_sound: "notification".into(),
         }
     }
 }

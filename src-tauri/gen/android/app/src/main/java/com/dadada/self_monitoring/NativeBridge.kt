@@ -32,5 +32,8 @@ object NativeBridge {
   /** "10:00,18:00;22:00": reminder times, then the report time. */
   @JvmStatic external fun schedule(dir: String): String
 
+  /** "notification", "ringtone", "alarm" or "silent". */
+  @JvmStatic external fun reminderSound(dir: String): String
+
   const val NOT_CONFIGURED = "NOT_CONFIGURED"
 }

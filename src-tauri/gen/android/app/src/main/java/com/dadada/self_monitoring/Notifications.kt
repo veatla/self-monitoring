@@ -5,23 +5,52 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 object Notifications {
-  private const val CHANNEL_REMINDER = "reminders"
   private const val CHANNEL_REPORT = "report"
   private const val ID_REMINDER = 1
   private const val ID_FAILURE = 2
 
+  /** The sound of a channel cannot change after creation, so each sound gets its own channel. */
+  private const val CHANNEL_PREFIX = "reminders_"
+  private val SOUNDS = mapOf(
+    "notification" to "Напоминания (звук уведомления)",
+    "ringtone" to "Напоминания (рингтон)",
+    "alarm" to "Напоминания (будильник)",
+    "silent" to "Напоминания (без звука)",
+  )
+
+  private fun soundUri(sound: String): Uri? = when (sound) {
+    "ringtone" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    "alarm" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+    "silent" -> null
+    else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+  }
+
   fun ensureChannels(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java)
-    manager.createNotificationChannel(
-      NotificationChannel(CHANNEL_REMINDER, "Напоминания о тренировке", NotificationManager.IMPORTANCE_DEFAULT)
-    )
+    // The old single channel could have an unwanted sound that the user cannot reset.
+    manager.deleteNotificationChannel("reminders")
+    for ((sound, title) in SOUNDS) {
+      val channel = NotificationChannel(CHANNEL_PREFIX + sound, title, NotificationManager.IMPORTANCE_DEFAULT)
+      val uri = soundUri(sound)
+      val usage = if (sound == "alarm") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION
+      channel.setSound(uri, AudioAttributes.Builder().setUsage(usage).build())
+      manager.createNotificationChannel(channel)
+    }
     manager.createNotificationChannel(
       NotificationChannel(CHANNEL_REPORT, "Отчёт за день", NotificationManager.IMPORTANCE_DEFAULT)
     )
+  }
+
+  private fun reminderChannel(context: Context): String {
+    val sound = NativeBridge.reminderSound(NativeBridge.dataDir(context))
+    return CHANNEL_PREFIX + if (sound in SOUNDS) sound else "notification"
   }
 
   private fun openApp(context: Context): PendingIntent =
@@ -50,7 +79,7 @@ object Notifications {
 
   fun showReminder(context: Context) {
     val pending = NativeBridge.pendingSummary(NativeBridge.dataDir(context))
-    val notification = NotificationCompat.Builder(context, CHANNEL_REMINDER)
+    val notification = NotificationCompat.Builder(context, reminderChannel(context))
       .setSmallIcon(android.R.drawable.ic_popup_reminder)
       .setContentTitle("Время размяться")
       .setContentText(if (pending.isEmpty()) "Отметь тренировку" else pending)

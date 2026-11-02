@@ -19,3 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# JNI: Rust ищет эти классы и методы по имени (android_bridge.rs, Rust.kt).
+-keep class com.dadada.self_monitoring.NativeBridge { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keep class com.dadada.self_monitoring.generated.** { *; }
+-keep class com.dadada.self_monitoring.*Receiver { *; }

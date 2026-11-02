@@ -103,6 +103,18 @@ pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_runSync(
     out(&mut env, &text)
 }
 
+/// "notification", "ringtone", "alarm" or "silent".
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_reminderSound(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    let dir = read(&mut env, &dir);
+    let s = Settings::load(&Path::new(&dir).join("settings.json"));
+    out(&mut env, &s.reminder_sound)
+}
+
 /// "10:00,18:00;22:00": reminder times, then the report time.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_schedule(

@@ -121,6 +121,15 @@
             {@render field("report", "Отправка отчёта за день")}
             <Input id="report" class="w-28" bind:value={settings.report_time} placeholder="22:00" />
           </div>
+          <div class="flex flex-col gap-1.5">
+            {@render field("sound", "Звук напоминаний")}
+            <NativeSelect.Root id="sound" bind:value={settings.reminder_sound}>
+              <NativeSelect.Option value="notification">Обычное уведомление</NativeSelect.Option>
+              <NativeSelect.Option value="ringtone">Рингтон</NativeSelect.Option>
+              <NativeSelect.Option value="alarm">Будильник</NativeSelect.Option>
+              <NativeSelect.Option value="silent">Без звука</NativeSelect.Option>
+            </NativeSelect.Root>
+          </div>
           <p class="text-muted-foreground text-xs">Новое расписание применится, когда вы выйдете из приложения.</p>
         </Card.Content>
       </Card.Root>
