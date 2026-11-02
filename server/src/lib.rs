@@ -1,0 +1,401 @@
+//! Sync server for control-myself. Documents are whole days and step counts,
+//! merged last-write-wins by the client-provided `updated_at`.
+
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng};
+use argon2::Argon2;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::post;
+use axum::{Json, Router};
+use rand::Rng;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+
+pub struct AppState {
+    conn: Mutex<Connection>,
+    allow_registration: bool,
+}
+
+pub type Shared = Arc<AppState>;
+
+impl AppState {
+    pub fn new(conn: Connection, allow_registration: bool) -> rusqlite::Result<Shared> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS tokens (
+                token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id)
+            );
+            CREATE TABLE IF NOT EXISTS days (
+                user_id INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                status TEXT NOT NULL,
+                weight_kg REAL,
+                comment TEXT NOT NULL DEFAULT '',
+                tasks TEXT NOT NULL DEFAULT '[]',
+                updated_at INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                PRIMARY KEY (user_id, date)
+            );
+            CREATE TABLE IF NOT EXISTS steps (
+                user_id INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                steps INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                PRIMARY KEY (user_id, date)
+            );
+            CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
+            INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
+        )?;
+        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration }))
+    }
+}
+
+pub fn router(state: Shared) -> Router {
+    Router::new()
+        .route("/api/register", post(register))
+        .route("/api/login", post(login))
+        .route("/api/sync", post(sync))
+        .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    username: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+struct TokenResponse {
+    token: String,
+}
+
+fn new_token() -> String {
+    let bytes: [u8; 32] = rand::thread_rng().r#gen();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn issue_token(conn: &Connection, user_id: i64) -> Result<String, StatusCode> {
+    let token = new_token();
+    conn.execute("INSERT INTO tokens (token, user_id) VALUES (?1, ?2)", params![token, user_id])
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(token)
+}
+
+async fn register(State(st): State<Shared>, Json(c): Json<Credentials>) -> Result<Json<TokenResponse>, StatusCode> {
+    if !st.allow_registration {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let username = c.username.trim();
+    if !(3..=32).contains(&username.chars().count()) || c.password.chars().count() < 8 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default()
+        .hash_password(c.password.as_bytes(), &salt)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .to_string();
+
+    let conn = st.conn.lock().unwrap();
+    match conn.execute(
+        "INSERT INTO users (username, password_hash) VALUES (?1, ?2)",
+        params![username, hash],
+    ) {
+        Ok(_) => {}
+        Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+            return Err(StatusCode::CONFLICT);
+        }
+        Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+    let token = issue_token(&conn, conn.last_insert_rowid())?;
+    Ok(Json(TokenResponse { token }))
+}
+
+async fn login(State(st): State<Shared>, Json(c): Json<Credentials>) -> Result<Json<TokenResponse>, StatusCode> {
+    let conn = st.conn.lock().unwrap();
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT id, password_hash FROM users WHERE username = ?1",
+            params![c.username.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (id, hash) = row.ok_or(StatusCode::UNAUTHORIZED)?;
+    let parsed = PasswordHash::new(&hash).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Argon2::default()
+        .verify_password(c.password.as_bytes(), &parsed)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    Ok(Json(TokenResponse { token: issue_token(&conn, id)? }))
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct DayDoc {
+    date: String,
+    status: String,
+    weight_kg: Option<f64>,
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    tasks: serde_json::Value,
+    updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct StepsDoc {
+    date: String,
+    steps: i64,
+    updated_at: i64,
+}
+
+#[derive(Deserialize)]
+struct SyncRequest {
+    cursor: i64,
+    #[serde(default)]
+    days: Vec<DayDoc>,
+    #[serde(default)]
+    steps: Vec<StepsDoc>,
+}
+
+#[derive(Serialize)]
+struct SyncResponse {
+    cursor: i64,
+    days: Vec<DayDoc>,
+    steps: Vec<StepsDoc>,
+}
+
+fn valid_date(d: &str) -> bool {
+    let b = d.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+}
+
+fn user_from_token(conn: &Connection, headers: &HeaderMap) -> Result<i64, StatusCode> {
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    conn.query_row("SELECT user_id FROM tokens WHERE token = ?1", params![token], |r| r.get(0))
+        .optional()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+fn next_seq(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("UPDATE counter SET value = value + 1 WHERE id = 1 RETURNING value", [], |r| r.get(0))
+}
+
+async fn sync(
+    State(st): State<Shared>,
+    headers: HeaderMap,
+    Json(req): Json<SyncRequest>,
+) -> Result<Json<SyncResponse>, StatusCode> {
+    let mut conn = st.conn.lock().unwrap();
+    let user = user_from_token(&conn, &headers)?;
+
+    if req.days.iter().any(|d| !valid_date(&d.date) || !matches!(d.status.as_str(), "pending" | "done" | "skipped"))
+        || req.steps.iter().any(|s| !valid_date(&s.date) || s.steps < 0)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let tx = conn.transaction().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let internal = |_| StatusCode::INTERNAL_SERVER_ERROR;
+
+    for d in &req.days {
+        let existing: Option<i64> = tx
+            .query_row("SELECT updated_at FROM days WHERE user_id = ?1 AND date = ?2", params![user, d.date], |r| r.get(0))
+            .optional()
+            .map_err(internal)?;
+        if existing.is_some_and(|e| e >= d.updated_at) {
+            continue;
+        }
+        let seq = next_seq(&tx).map_err(internal)?;
+        tx.execute(
+            "INSERT INTO days (user_id, date, status, weight_kg, comment, tasks, updated_at, seq)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(user_id, date) DO UPDATE SET status = ?3, weight_kg = ?4, comment = ?5,
+                tasks = ?6, updated_at = ?7, seq = ?8",
+            params![user, d.date, d.status, d.weight_kg, d.comment, d.tasks.to_string(), d.updated_at, seq],
+        )
+        .map_err(internal)?;
+    }
+    for s in &req.steps {
+        let existing: Option<i64> = tx
+            .query_row("SELECT updated_at FROM steps WHERE user_id = ?1 AND date = ?2", params![user, s.date], |r| r.get(0))
+            .optional()
+            .map_err(internal)?;
+        if existing.is_some_and(|e| e >= s.updated_at) {
+            continue;
+        }
+        let seq = next_seq(&tx).map_err(internal)?;
+        tx.execute(
+            "INSERT INTO steps (user_id, date, steps, updated_at, seq) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(user_id, date) DO UPDATE SET steps = ?3, updated_at = ?4, seq = ?5",
+            params![user, s.date, s.steps, s.updated_at, seq],
+        )
+        .map_err(internal)?;
+    }
+
+    let mut cursor = req.cursor;
+    let days: Vec<(i64, DayDoc)> = tx
+        .prepare(
+            "SELECT seq, date, status, weight_kg, comment, tasks, updated_at FROM days
+             WHERE user_id = ?1 AND seq > ?2 ORDER BY seq",
+        )
+        .and_then(|mut st| {
+            st.query_map(params![user, req.cursor], |r| {
+                let tasks: String = r.get(5)?;
+                Ok((
+                    r.get(0)?,
+                    DayDoc {
+                        date: r.get(1)?,
+                        status: r.get(2)?,
+                        weight_kg: r.get(3)?,
+                        comment: r.get(4)?,
+                        tasks: serde_json::from_str(&tasks).unwrap_or(serde_json::Value::Array(vec![])),
+                        updated_at: r.get(6)?,
+                    },
+                ))
+            })?
+            .collect()
+        })
+        .map_err(internal)?;
+    let steps: Vec<(i64, StepsDoc)> = tx
+        .prepare("SELECT seq, date, steps, updated_at FROM steps WHERE user_id = ?1 AND seq > ?2 ORDER BY seq")
+        .and_then(|mut st| {
+            st.query_map(params![user, req.cursor], |r| {
+                Ok((r.get(0)?, StepsDoc { date: r.get(1)?, steps: r.get(2)?, updated_at: r.get(3)? }))
+            })?
+            .collect()
+        })
+        .map_err(internal)?;
+    tx.commit().map_err(internal)?;
+
+    cursor = days.iter().map(|(s, _)| *s).chain(steps.iter().map(|(s, _)| *s)).fold(cursor, i64::max);
+    Ok(Json(SyncResponse {
+        cursor,
+        days: days.into_iter().map(|(_, d)| d).collect(),
+        steps: steps.into_iter().map(|(_, s)| s).collect(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    fn app(allow: bool) -> Router {
+        router(AppState::new(Connection::open_in_memory().unwrap(), allow).unwrap())
+    }
+
+    async fn call(app: &Router, path: &str, token: Option<&str>, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        let mut req = Request::post(path).header("content-type", "application/json");
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        let resp = app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    fn creds(u: &str, p: &str) -> serde_json::Value {
+        serde_json::json!({"username": u, "password": p})
+    }
+
+    fn day(date: &str, status: &str, updated_at: i64) -> serde_json::Value {
+        serde_json::json!({"date": date, "status": status, "weight_kg": 80.0, "comment": "", "tasks": [], "updated_at": updated_at})
+    }
+
+    #[tokio::test]
+    async fn register_login_and_duplicate() {
+        let app = app(true);
+        let (s, v) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(v["token"].as_str().unwrap().len() == 64);
+        let (s, _) = call(&app, "/api/register", None, creds("ALICE", "password1")).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let (s, _) = call(&app, "/api/login", None, creds("alice", "wrong-pass")).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, _) = call(&app, "/api/login", None, creds("alice", "password1")).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn registration_can_be_disabled_and_validates_input() {
+        let (s, _) = call(&app(false), "/api/register", None, creds("alice", "password1")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, _) = call(&app(true), "/api/register", None, creds("al", "password1")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) = call(&app(true), "/api/register", None, creds("alice", "short")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn sync_requires_token() {
+        let (s, _) = call(&app(true), "/api/sync", None, serde_json::json!({"cursor": 0})).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn two_devices_converge_and_newer_wins() {
+        let app = app(true);
+        let (_, v) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let token = v["token"].as_str().unwrap().to_string();
+
+        // Device A pushes a day.
+        let (s, a) = call(&app, "/api/sync", Some(&token), serde_json::json!({"cursor": 0, "days": [day("2026-01-01", "done", 100)]})).await;
+        assert_eq!(s, StatusCode::OK);
+        let cursor_a = a["cursor"].as_i64().unwrap();
+        assert!(cursor_a > 0);
+
+        // Device B (cursor 0) receives it and pushes an older edit that must lose,
+        // plus phone steps for the same date.
+        let (_, b) = call(
+            &app,
+            "/api/sync",
+            Some(&token),
+            serde_json::json!({"cursor": 0, "days": [day("2026-01-01", "skipped", 50)],
+                "steps": [{"date": "2026-01-01", "steps": 4321, "updated_at": 1}]}),
+        )
+        .await;
+        assert_eq!(b["days"][0]["status"], "done");
+        assert_eq!(b["steps"][0]["steps"], 4321);
+
+        // Device A pulls only what changed since its cursor: the steps, not the day.
+        let (_, a2) = call(&app, "/api/sync", Some(&token), serde_json::json!({"cursor": cursor_a})).await;
+        assert_eq!(a2["days"].as_array().unwrap().len(), 0);
+        assert_eq!(a2["steps"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn users_do_not_see_each_other() {
+        let app = app(true);
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let (_, b) = call(&app, "/api/register", None, creds("bobby", "password2")).await;
+        call(&app, "/api/sync", a["token"].as_str(), serde_json::json!({"cursor": 0, "days": [day("2026-01-01", "done", 1)]})).await;
+        let (_, got) = call(&app, "/api/sync", b["token"].as_str(), serde_json::json!({"cursor": 0})).await;
+        assert!(got["days"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_documents() {
+        let app = app(true);
+        let (_, v) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let (s, _) = call(&app, "/api/sync", v["token"].as_str(), serde_json::json!({"cursor": 0, "days": [day("not-a-date", "done", 1)]})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) = call(&app, "/api/sync", v["token"].as_str(), serde_json::json!({"cursor": 0, "days": [day("2026-01-01", "weird", 1)]})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+}
