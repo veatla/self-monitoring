@@ -108,8 +108,11 @@
   onMount(() => {
     load().then(() => select(todayKey));
     const unlisten = listen("synced", () => load());
+    const onVisible = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       unlisten.then((f) => f());
+      document.removeEventListener("visibilitychange", onVisible);
     };
   });
 </script>

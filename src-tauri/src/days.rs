@@ -1,16 +1,13 @@
 //! Day-level rules: when exercises are shown and how a day gets its status.
+//! Works on `&Db` and `&Settings` so both the app and the Android background
+//! entry points (notification buttons) share the same logic.
 
-use crate::db::{DayRecord, DayTask, now_ms, today};
+use crate::db::{Db, DayRecord, DayTask, now_ms, today};
 use crate::settings::Settings;
-use crate::state::AppState;
-use tauri::{AppHandle, Manager};
 
 /// Today's record, with the task list aligned to the current settings.
-pub fn today_record(state: &AppState) -> DayRecord {
-    let settings = state.settings.lock().unwrap().clone();
-    let date = today();
-    let existing = state.db.get_day(&date);
-    build_record(&date, existing, &settings)
+pub fn today_record(db: &Db, settings: &Settings) -> DayRecord {
+    build_record(&today(), db.get_day(&today()), settings)
 }
 
 pub fn build_record(date: &str, existing: Option<DayRecord>, settings: &Settings) -> DayRecord {
@@ -40,52 +37,63 @@ pub fn all_done(record: &DayRecord) -> bool {
     !record.tasks.is_empty() && record.tasks.iter().all(|t| t.done)
 }
 
-/// Exercises are shown automatically only while the day is still open.
-pub fn should_auto_show(state: &AppState) -> bool {
-    let status = state.db.get_day(&today()).map(|d| d.status);
+/// Exercises are shown or reminded about only while the day is still open.
+pub fn is_day_open(db: &Db) -> bool {
+    let status = db.get_day(&today()).map(|d| d.status);
     !matches!(status.as_deref(), Some("done") | Some("skipped"))
 }
 
-pub fn save(state: &AppState, mut record: DayRecord) -> DayRecord {
+pub fn save(db: &Db, mut record: DayRecord) -> DayRecord {
     record.updated_at = now_ms();
-    state.db.upsert_day(&record);
+    db.upsert_day(&record);
     record
 }
 
-pub fn set_task_done(app: &AppHandle, id: &str, done: bool) -> DayRecord {
-    let state = app.state::<AppState>();
-    let mut record = today_record(&state);
+pub fn set_task_done(db: &Db, settings: &Settings, id: &str, done: bool) -> DayRecord {
+    let mut record = today_record(db, settings);
     for t in record.tasks.iter_mut().filter(|t| t.id == id) {
         t.done = done;
     }
-    save(&state, record)
+    save(db, record)
 }
 
+/// `status` is `done` (requires every task done) or `skipped`.
 pub fn finalize(
-    app: &AppHandle,
+    db: &Db,
+    settings: &Settings,
     status: &str,
     weight_kg: Option<f64>,
-    comment: String,
+    comment: Option<String>,
 ) -> Result<DayRecord, String> {
-    let state = app.state::<AppState>();
-    let mut record = today_record(&state);
+    let mut record = today_record(db, settings);
     if status == "done" && !all_done(&record) {
         return Err("Не все упражнения отмечены".into());
     }
     record.status = status.to_string();
     record.weight_kg = weight_kg.or(record.weight_kg);
-    record.comment = comment;
-    Ok(save(&state, record))
+    if let Some(c) = comment {
+        record.comment = c;
+    }
+    Ok(save(db, record))
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// Notification button "Сделал": marks every task and the day as done.
+pub fn complete_all(db: &Db, settings: &Settings) -> Result<DayRecord, String> {
+    let mut record = today_record(db, settings);
+    for t in record.tasks.iter_mut() {
+        t.done = true;
+    }
+    save(db, record);
+    finalize(db, settings, "done", None, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn build_record_keeps_done_flags_by_id() {
-        let settings = Settings::default();
-        let existing = DayRecord {
+    fn existing_with_squats_done() -> DayRecord {
+        DayRecord {
             date: "2026-01-01".into(),
             status: "pending".into(),
             weight_kg: None,
@@ -93,11 +101,51 @@ mod tests {
             tasks: vec![DayTask { id: "squats".into(), title: "old".into(), count: 1, done: true }],
             updated_at: 1,
             steps: None,
-        };
-        let r = build_record("2026-01-01", Some(existing), &settings);
+        }
+    }
+
+    #[test]
+    fn build_record_keeps_done_flags_by_id() {
+        let r = build_record("2026-01-01", Some(existing_with_squats_done()), &Settings::default());
         assert_eq!(r.tasks.len(), 2);
         assert!(r.tasks[0].done && r.tasks[0].title == "Приседания");
         assert!(!r.tasks[1].done);
         assert!(!all_done(&r));
+    }
+
+    #[test]
+    fn skip_closes_the_day_and_done_requires_all_tasks() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = Settings::default();
+        assert!(is_day_open(&db));
+        assert!(finalize(&db, &settings, "done", None, None).is_err());
+        finalize(&db, &settings, "skipped", Some(80.0), Some("срочные дела".into())).unwrap();
+        assert!(!is_day_open(&db));
+        let day = db.get_day(&today()).unwrap();
+        assert_eq!(day.status, "skipped");
+        assert_eq!(day.weight_kg, Some(80.0));
+        assert_eq!(day.comment, "срочные дела");
+    }
+
+    #[test]
+    fn completing_after_a_skip_turns_the_day_into_done() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = Settings::default();
+        finalize(&db, &settings, "skipped", None, None).unwrap();
+        complete_all(&db, &settings).unwrap();
+        let day = db.get_day(&today()).unwrap();
+        assert_eq!(day.status, "done");
+        assert!(day.tasks.iter().all(|t| t.done));
+    }
+
+    #[test]
+    fn finalize_keeps_existing_comment_when_none_given() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = Settings::default();
+        let mut r = today_record(&db, &settings);
+        r.comment = "note".into();
+        save(&db, r);
+        finalize(&db, &settings, "skipped", None, None).unwrap();
+        assert_eq!(db.get_day(&today()).unwrap().comment, "note");
     }
 }

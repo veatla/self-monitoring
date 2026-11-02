@@ -1,22 +1,38 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { onMount } from "svelte";
+  import { auth, refreshAuth } from "$lib/auth.svelte";
+  import { isAndroid } from "$lib/platform";
 
   let { children } = $props();
 
-  // Navigation only exists in the main window, not in overlays or dialogs.
-  const showNav = $derived(
-    page.url.pathname.startsWith("/calendar") || page.url.pathname.startsWith("/settings"),
-  );
+  // Screens of the main window. Overlays and dialogs are separate windows and
+  // never require a login, so the exercises screen still works offline.
+  const appRoutes = ["/calendar", "/settings", "/today"];
+  const isAppRoute = $derived(appRoutes.some((p) => page.url.pathname.startsWith(p)));
+  const showNav = $derived(isAppRoute && auth.loggedIn);
+
+  onMount(refreshAuth);
+
+  $effect(() => {
+    if (isAppRoute && auth.checked && !auth.loggedIn) goto("/login", { replaceState: true });
+  });
 </script>
 
 {#if showNav}
   <nav>
+    {#if isAndroid}
+      <a href="/today" class:active={page.url.pathname.startsWith("/today")}>Сегодня</a>
+    {/if}
     <a href="/calendar" class:active={page.url.pathname.startsWith("/calendar")}>Календарь</a>
     <a href="/settings" class:active={page.url.pathname.startsWith("/settings")}>Настройки</a>
   </nav>
 {/if}
 
-{@render children()}
+{#if !isAppRoute || (auth.checked && auth.loggedIn)}
+  {@render children()}
+{/if}
 
 <style>
   nav {

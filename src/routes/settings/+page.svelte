@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
+  import { goto } from "$app/navigation";
+  import { auth, refreshAuth } from "$lib/auth.svelte";
+  import { isAndroid } from "$lib/platform";
   import {
     getSettings,
     saveSettings,
-    syncLogin,
     syncLogout,
     syncNow,
     type Game,
@@ -15,33 +16,7 @@
   let settings = $state<Settings | null>(null);
   let autostart = $state(false);
   let status = $state("");
-
-  let serverUrl = $state("");
-  let username = $state("");
-  let password = $state("");
   let syncStatus = $state("");
-  const loggedIn = $derived(!!settings?.sync_token);
-
-  async function reloadSync() {
-    const fresh = await getSettings();
-    if (settings) {
-      settings.server_url = fresh.server_url;
-      settings.sync_username = fresh.sync_username;
-      settings.sync_token = fresh.sync_token;
-    }
-  }
-
-  async function login(register: boolean) {
-    syncStatus = "";
-    try {
-      await syncLogin(serverUrl, username, password, register);
-      password = "";
-      await reloadSync();
-      syncStatus = register ? "Аккаунт создан, синхронизация включена" : "Вход выполнен";
-    } catch (e) {
-      syncStatus = String(e);
-    }
-  }
 
   async function syncManually() {
     syncStatus = "Синхронизация...";
@@ -55,15 +30,16 @@
 
   async function logout() {
     await syncLogout();
-    await reloadSync();
-    syncStatus = "Вы вышли из аккаунта";
+    await refreshAuth();
+    await goto("/login", { replaceState: true });
   }
 
   onMount(async () => {
     settings = await getSettings();
-    serverUrl = settings.server_url;
-    username = settings.sync_username;
-    autostart = await isEnabled();
+    if (!isAndroid) {
+      const { isEnabled } = await import("@tauri-apps/plugin-autostart");
+      autostart = await isEnabled();
+    }
   });
 
   function addTask() {
@@ -81,10 +57,18 @@
   async function save() {
     if (!settings) return;
     status = "";
+    const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (isAndroid && ![...settings.reminder_times, settings.report_time].every((t) => timeRe.test(t))) {
+      status = "Время должно быть в формате ЧЧ:ММ, например 18:00";
+      return;
+    }
     try {
       await saveSettings($state.snapshot(settings) as Settings);
-      if (autostart) await enable();
-      else await disable();
+      if (!isAndroid) {
+        const { enable, disable } = await import("@tauri-apps/plugin-autostart");
+        if (autostart) await enable();
+        else await disable();
+      }
       status = "Сохранено";
     } catch (e) {
       status = `Сохранено, но хоткей не принят: ${e}`;
@@ -108,6 +92,22 @@
       <button class="secondary" onclick={addTask}>Добавить упражнение</button>
     </section>
 
+    {#if isAndroid}
+      <section>
+        <h2>Уведомления</h2>
+        <label>
+          Напоминания (время через запятую)
+          <input
+            value={settings.reminder_times.join(", ")}
+            placeholder="10:00, 18:00"
+            onchange={(e) =>
+              settings && (settings.reminder_times = e.currentTarget.value.split(",").map((s) => s.trim()).filter(Boolean))}
+          />
+        </label>
+        <label>Отправка отчёта за день <input bind:value={settings.report_time} placeholder="22:00" size="6" /></label>
+        <p class="muted">Новое расписание применится, когда вы выйдете из приложения.</p>
+      </section>
+    {:else}
     <section>
       <h2>Отдых для глаз</h2>
       <label><input type="checkbox" bind:checked={settings.eyes_break_enabled} /> Включён</label>
@@ -150,6 +150,7 @@
         />
       </label>
     </section>
+    {/if}
 
     <div class="row">
       <button onclick={save}>Сохранить</button>
@@ -158,21 +159,11 @@
 
     <section>
       <h2>Синхронизация</h2>
-      {#if loggedIn}
-        <p class="muted">Вы вошли как {settings.sync_username} на {settings.server_url}</p>
-        <div class="row">
-          <button onclick={syncManually}>Синхронизировать</button>
-          <button class="secondary" onclick={logout}>Выйти</button>
-        </div>
-      {:else}
-        <label>Адрес сервера <input bind:value={serverUrl} placeholder="https://example.com" size="32" /></label>
-        <label>Логин <input bind:value={username} autocomplete="username" /></label>
-        <label>Пароль <input type="password" bind:value={password} autocomplete="current-password" /></label>
-        <div class="row">
-          <button onclick={() => login(false)}>Войти</button>
-          <button class="secondary" onclick={() => login(true)}>Зарегистрироваться</button>
-        </div>
-      {/if}
+      <p class="muted">Вы вошли как {settings.sync_username}</p>
+      <div class="row">
+        <button onclick={syncManually}>Синхронизировать</button>
+        <button class="secondary" onclick={logout}>Выйти</button>
+      </div>
       {#if syncStatus}<span>{syncStatus}</span>{/if}
     </section>
   </main>

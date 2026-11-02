@@ -12,7 +12,7 @@ pub fn trigger_exercises(app: &AppHandle) {
     let skip = {
         let state = app.state::<AppState>();
         let s: std::sync::MutexGuard<Settings> = state.settings.lock().unwrap();
-        s.is_user_excluded(&current_user()) || !crate::days::should_auto_show(&state)
+        s.is_user_excluded(&current_user()) || !crate::days::is_day_open(&state.db)
     };
     if skip {
         return;

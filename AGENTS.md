@@ -14,6 +14,7 @@ control-myself: десктопное приложение (Windows), котор�
 - `bun run check` - svelte-check
 - `cargo check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml`
 - `cargo test --manifest-path server/Cargo.toml` - тесты сервера
+- Android: нужны JDK 17+ (например, JBR из Android Studio) в `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`. `bun run tauri android dev`; сборка APK: `bun run tauri android build --debug --target aarch64 --apk`; тесты Kotlin: `gradlew testDebugUnitTest` в `src-tauri/gen/android`.
 
 ## Структура
 
@@ -29,6 +30,10 @@ control-myself: десктопное приложение (Windows), котор�
 - `sync.rs` - клиент синхронизации (push грязных дней, pull по `cursor`), фон раз в 5 минут и после правок.
 - `commands.rs` - команды для фронтенда; обёртки в `src/lib/api.ts`.
 - `src/routes/`: `calendar` (главная), `settings`, `overlay/exercises`, `overlay/rest`, `overlay/pause-hint`, `game-prompt`. График: `src/lib/Chart.svelte`.
+- Android (`src-tauri/gen/android/app/src/main/java/com/dadada/self_monitoring/`): вместо захвата экрана уведомления. `Scheduler` (AlarmManager) ставит напоминания (по умолчанию 10:00 и 18:00) и отчёт (22:00); `AlarmReceiver` показывает уведомление с кнопками «Сделал»/«Пропустить» (`ActionReceiver`), а в время отчёта запускает `ReportWorker` (WorkManager): шаги из Health Connect (`StepsReader`), `sync`, при ошибке уведомление «Не удалось отправить» и повторы раз в 30 минут (до 8 попыток). `BootReceiver` переставляет будильники после перезагрузки.
+- Логика дня, БД и синхронизация на телефоне те же, что на десктопе, они вызываются из Kotlin через JNI: `src-tauri/src/android_bridge.rs` ↔ `NativeBridge.kt`. Имена JNI-функций привязаны к пакету `com.dadada.self_monitoring` и классу `NativeBridge`, при переименовании править оба файла.
+- Общий каталог данных (БД и `settings.json`): Kotlin задаёт `CONTROL_MYSELF_DIR` до старта Rust (`MainActivity.onCreate`), Rust читает его в `data_dir` (`lib.rs`). Фоновый код и приложение открывают один и тот же файл SQLite.
+- Платформенные настройки: `tauri.android.conf.json` (стартовый экран `/today`), `capabilities/desktop.json` (плагины только для десктопа). На мобильном нет игр, хоткеев, автозагрузки.
 - `server/` - отдельный crate с сервером синхронизации (axum + SQLite), см. `server/README.md`. Типы `Day`/`Steps` дублируются с клиентом, при изменении схемы править оба места.
 
 ## Статусы дней

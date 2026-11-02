@@ -8,8 +8,6 @@
     "core:window:allow-close",
     "core:window:allow-hide",
     "core:window:allow-show",
-    "opener:default",
-    "global-shortcut:default",
-    "autostart:default"
+    "opener:default"
   ]
 }

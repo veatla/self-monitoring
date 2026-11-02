@@ -3150,6 +3150,7 @@ name = "self-monitoring"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "jni",
  "rusqlite",
  "serde",
  "serde_json",

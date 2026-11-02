@@ -28,6 +28,8 @@ export interface Settings {
   server_url: string;
   sync_username: string;
   sync_token: string;
+  reminder_times: string[];
+  report_time: string;
 }
 
 export type DayStatus = "pending" | "done" | "skipped";

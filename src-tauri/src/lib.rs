@@ -1,8 +1,7 @@
-#[cfg(desktop)]
+#[cfg(target_os = "android")]
+mod android_bridge;
 mod commands;
-#[cfg(desktop)]
 mod days;
-#[cfg(desktop)]
 mod db;
 #[cfg(desktop)]
 mod game_watch;
@@ -12,16 +11,23 @@ mod keyhook;
 mod overlay;
 #[cfg(desktop)]
 mod session;
-#[cfg(desktop)]
 mod settings;
 #[cfg(desktop)]
 mod shortcuts;
-#[cfg(desktop)]
 mod state;
-#[cfg(desktop)]
 mod sync;
 #[cfg(desktop)]
 mod tray;
+
+/// Directory shared with the Android background code. On Android the Kotlin
+/// side exports `CONTROL_MYSELF_DIR` before the app starts.
+fn data_dir(app: &tauri::App) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    use tauri::Manager;
+    if let Some(dir) = std::env::var_os("CONTROL_MYSELF_DIR") {
+        return Ok(dir.into());
+    }
+    Ok(app.path().app_config_dir()?)
+}
 
 #[cfg(desktop)]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -36,7 +42,7 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
-            let dir = app.path().app_config_dir()?;
+            let dir = data_dir(app)?;
             let db = db::Db::open(&dir.join("control-myself.db"))?;
             app.manage(state::AppState::new(dir.join("settings.json"), db));
             let handle = app.handle().clone();
@@ -100,6 +106,28 @@ pub fn run() {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            use tauri::Manager;
+            let dir = data_dir(app)?;
+            let db = db::Db::open(&dir.join("control-myself.db"))?;
+            app.manage(state::AppState::new(dir.join("settings.json"), db));
+            sync::start(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_settings,
+            commands::save_settings,
+            commands::get_today,
+            commands::set_task_done,
+            commands::complete_day,
+            commands::skip_day,
+            commands::get_days,
+            commands::save_day_notes,
+            commands::set_day_status,
+            commands::sync_login,
+            commands::sync_now,
+            commands::sync_logout,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

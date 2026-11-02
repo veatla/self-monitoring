@@ -1,11 +1,96 @@
 package com.dadada.self_monitoring
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.graphics.Color
+import android.system.Os
+import android.view.View
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.health.connect.client.PermissionController
+import kotlinx.coroutines.runBlocking
+import kotlin.concurrent.thread
 
 class MainActivity : TauriActivity() {
+  private val requestNotifications =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+  private val requestSteps =
+    registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+      if (granted.containsAll(StepsReader.PERMISSIONS)) syncInBackground()
+    }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    // The Rust side reads this to open the same database as the background code.
+    Os.setenv("CONTROL_MYSELF_DIR", NativeBridge.dataDir(this), true)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    keepContentOutOfSystemBars()
+
+    Notifications.ensureChannels(this)
+    askForPermissionsOnce()
+    Scheduler.scheduleAll(this)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    syncInBackground()
+  }
+
+  override fun onPause() {
+    super.onPause()
+    // Settings may have changed reminder times while the app was open.
+    Scheduler.scheduleAll(this)
+  }
+
+  /**
+   * Edge-to-edge draws the page under the status bar, the camera cutout and the
+   * navigation bar, which hides the top buttons. Pad the content by those insets
+   * (and by the keyboard) and paint the padding in the app background color.
+   */
+  private fun keepContentOutOfSystemBars() {
+    val content = findViewById<View>(android.R.id.content)
+    content.setBackgroundColor(Color.parseColor("#12141A"))
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
+      )
+      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+    // Dark background, so the status bar icons must be light.
+    WindowCompat.getInsetsController(window, content).isAppearanceLightStatusBars = false
+    ViewCompat.requestApplyInsets(content)
+  }
+
+  /** Steps from Health Connect first, then a normal sync so other devices see them. */
+  private fun syncInBackground() {
+    thread {
+      runBlocking { StepsReader.syncRecentSteps(this@MainActivity) }
+      NativeBridge.runSync(NativeBridge.dataDir(this))
+    }
+  }
+
+  private fun askForPermissionsOnce() {
+    val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+    if (prefs.getBoolean("asked", false)) return
+    prefs.edit().putBoolean("asked", true).apply()
+
+    if (Build.VERSION.SDK_INT >= 33 &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    if (StepsReader.isAvailable(this)) {
+      requestSteps.launch(StepsReader.PERMISSIONS)
+    }
   }
 }

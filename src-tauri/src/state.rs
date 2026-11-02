@@ -3,7 +3,9 @@ use crate::settings::Settings;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+#[cfg(desktop)]
 use tauri::menu::CheckMenuItem;
+#[cfg(desktop)]
 use tauri::{AppHandle, Manager, Wry};
 
 pub struct AppState {
@@ -11,9 +13,12 @@ pub struct AppState {
     pub settings_path: PathBuf,
     pub db: Db,
     /// While true, exercise overlays cannot be closed.
+    #[cfg_attr(not(desktop), allow(dead_code))]
     pub exercises_active: AtomicBool,
     /// While true, rest overlays cannot be closed.
+    #[cfg_attr(not(desktop), allow(dead_code))]
     pub rest_active: AtomicBool,
+    #[cfg(desktop)]
     pub tray_toggle: Mutex<Option<CheckMenuItem<Wry>>>,
     /// Held during a sync run so runs never overlap.
     pub sync_lock: Mutex<()>,
@@ -27,6 +32,7 @@ impl AppState {
             db,
             exercises_active: AtomicBool::new(false),
             rest_active: AtomicBool::new(false),
+            #[cfg(desktop)]
             tray_toggle: Mutex::new(None),
             sync_lock: Mutex::new(()),
         }
@@ -37,6 +43,7 @@ impl AppState {
     }
 }
 
+#[cfg(desktop)]
 /// Flips eye breaks on or off, persists it and syncs the tray checkbox.
 pub fn toggle_eyes_break(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();

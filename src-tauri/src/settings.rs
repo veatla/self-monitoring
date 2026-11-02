@@ -44,6 +44,10 @@ pub struct Settings {
     pub server_url: String,
     pub sync_username: String,
     pub sync_token: String,
+    /// Phone: local times (HH:MM) of the "do your exercises" notifications.
+    pub reminder_times: Vec<String>,
+    /// Phone: local time (HH:MM) when the day report is sent to the server.
+    pub report_time: String,
 }
 
 impl Default for Settings {
@@ -68,6 +72,8 @@ impl Default for Settings {
             server_url: String::new(),
             sync_username: String::new(),
             sync_token: String::new(),
+            reminder_times: vec!["10:00".into(), "18:00".into()],
+            report_time: "22:00".into(),
         }
     }
 }

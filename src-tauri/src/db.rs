@@ -61,6 +61,8 @@ impl Db {
     }
 
     fn from_conn(conn: Connection) -> rusqlite::Result<Self> {
+        // The phone's background workers and the app open the same file.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS days (
                 date TEXT PRIMARY KEY,
@@ -74,13 +76,21 @@ impl Db {
             CREATE TABLE IF NOT EXISTS steps (
                 date TEXT PRIMARY KEY,
                 steps INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                dirty INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );",
         )?;
+        // Databases created before steps could be pushed lack the `dirty` column.
+        let has_dirty = conn
+            .prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'dirty'")?
+            .exists([])?;
+        if !has_dirty {
+            conn.execute("ALTER TABLE steps ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0", [])?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -209,10 +219,50 @@ impl Db {
     pub fn apply_remote_steps(&self, rec: &StepsRecord) {
         let conn = self.conn.lock().unwrap();
         let _ = conn.execute(
-            "INSERT INTO steps (date, steps, updated_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(date) DO UPDATE SET steps = ?2, updated_at = ?3
+            "INSERT INTO steps (date, steps, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
+             ON CONFLICT(date) DO UPDATE SET steps = ?2, updated_at = ?3, dirty = 0
              WHERE excluded.updated_at > steps.updated_at",
             params![rec.date, rec.steps, rec.updated_at],
+        );
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Records a step count measured on this device and marks it for the next sync.
+    /// Unchanged values are ignored so repeated reads do not cause sync traffic.
+    pub fn save_local_steps(&self, date: &str, steps: i64) {
+        let conn = self.conn.lock().unwrap();
+        let current: Option<i64> = conn
+            .query_row("SELECT steps FROM steps WHERE date = ?1", params![date], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        if current == Some(steps) {
+            return;
+        }
+        let _ = conn.execute(
+            "INSERT INTO steps (date, steps, updated_at, dirty) VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT(date) DO UPDATE SET steps = ?2, updated_at = ?3, dirty = 1",
+            params![date, steps, now_ms()],
+        );
+    }
+
+    pub fn dirty_steps(&self) -> Vec<StepsRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.prepare("SELECT date, steps, updated_at FROM steps WHERE dirty = 1")
+            .and_then(|mut st| {
+                st.query_map([], |r| {
+                    Ok(StepsRecord { date: r.get(0)?, steps: r.get(1)?, updated_at: r.get(2)? })
+                })?
+                .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn mark_steps_clean(&self, date: &str, updated_at: i64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE steps SET dirty = 0 WHERE date = ?1 AND updated_at = ?2",
+            params![date, updated_at],
         );
     }
 
@@ -282,6 +332,21 @@ mod tests {
         let got = db.get_day("2026-01-01").unwrap();
         assert_eq!(got.status, "skipped");
         assert!(db.dirty_days().is_empty());
+    }
+
+    #[test]
+    fn local_steps_are_dirty_until_pushed_and_unchanged_values_are_ignored() {
+        let db = Db::open_in_memory().unwrap();
+        db.save_local_steps("2026-01-01", 1000);
+        let dirty = db.dirty_steps();
+        assert_eq!(dirty.len(), 1);
+        assert_eq!(dirty[0].steps, 1000);
+        db.mark_steps_clean("2026-01-01", dirty[0].updated_at);
+        assert!(db.dirty_steps().is_empty());
+        db.save_local_steps("2026-01-01", 1000);
+        assert!(db.dirty_steps().is_empty());
+        db.save_local_steps("2026-01-01", 1500);
+        assert_eq!(db.dirty_steps()[0].steps, 1500);
     }
 
     #[test]

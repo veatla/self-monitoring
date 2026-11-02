@@ -1,7 +1,8 @@
 //! Client side of the sync protocol (see `server/`). Whole-day documents are
 //! pushed when dirty and everything newer than `cursor` is pulled.
 
-use crate::db::{DayRecord, StepsRecord};
+use crate::db::{Db, DayRecord, StepsRecord};
+use crate::settings::Settings;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -14,7 +15,7 @@ const INTERVAL: Duration = Duration::from_secs(300);
 struct SyncRequest<'a> {
     cursor: i64,
     days: &'a [DayRecord],
-    steps: Vec<StepsRecord>,
+    steps: &'a [StepsRecord],
 }
 
 #[derive(Deserialize)]
@@ -35,8 +36,31 @@ struct TokenResponse {
     token: String,
 }
 
+/// Server address without a trailing slash. A pasted endpoint such as
+/// `http://host/api/sync` is reduced to `http://host`.
 fn base_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_string()
+    let mut base = url.trim().trim_end_matches('/');
+    for suffix in ["/api/sync", "/api/login", "/api/register", "/api"] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            base = stripped;
+            break;
+        }
+    }
+    base.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base_url;
+
+    #[test]
+    fn base_url_accepts_plain_and_pasted_endpoint_addresses() {
+        assert_eq!(base_url("http://1.2.3.4"), "http://1.2.3.4");
+        assert_eq!(base_url(" https://example.com/ "), "https://example.com");
+        assert_eq!(base_url("http://204.168.245.42/api/sync"), "http://204.168.245.42");
+        assert_eq!(base_url("https://example.com/api/"), "https://example.com");
+        assert_eq!(base_url("https://example.com/sub/api/sync"), "https://example.com/sub");
+    }
 }
 
 fn describe(err: ureq::Error) -> String {
@@ -88,39 +112,51 @@ pub fn logout(app: &AppHandle) {
     state.save();
 }
 
-/// One push + pull round. Does nothing when sync is not configured.
-pub fn run_once(app: &AppHandle) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let Ok(_guard) = state.sync_lock.try_lock() else { return Ok(()) };
-    let (url, token) = {
-        let s = state.settings.lock().unwrap();
-        (base_url(&s.server_url), s.sync_token.clone())
-    };
+/// One push + pull round against the server in `settings`. Does nothing when
+/// sync is not configured. Returns `Ok(false)` in that case and `Ok(true)` after
+/// a successful round.
+pub fn run(db: &Db, settings: &Settings) -> Result<bool, String> {
+    let url = base_url(&settings.server_url);
+    let token = settings.sync_token.clone();
     if url.is_empty() || token.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
-    let dirty = state.db.dirty_days();
-    let cursor = state.db.get_meta(CURSOR_KEY).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let dirty_days = db.dirty_days();
+    let dirty_steps = db.dirty_steps();
+    let cursor = db.get_meta(CURSOR_KEY).and_then(|v| v.parse().ok()).unwrap_or(0);
     let resp: SyncResponse = ureq::post(&format!("{url}/api/sync"))
         .timeout(Duration::from_secs(30))
         .set("Authorization", &format!("Bearer {token}"))
-        .send_json(SyncRequest { cursor, days: &dirty, steps: vec![] })
+        .send_json(SyncRequest { cursor, days: &dirty_days, steps: &dirty_steps })
         .map_err(describe)?
         .into_json()
         .map_err(|e| e.to_string())?;
 
-    for d in &dirty {
-        state.db.mark_clean(&d.date, d.updated_at);
+    for d in &dirty_days {
+        db.mark_clean(&d.date, d.updated_at);
+    }
+    for s in &dirty_steps {
+        db.mark_steps_clean(&s.date, s.updated_at);
     }
     for d in &resp.days {
-        state.db.apply_remote_day(d);
+        db.apply_remote_day(d);
     }
     for s in &resp.steps {
-        state.db.apply_remote_steps(s);
+        db.apply_remote_steps(s);
     }
-    state.db.set_meta(CURSOR_KEY, &resp.cursor.to_string());
-    let _ = app.emit("synced", ());
+    db.set_meta(CURSOR_KEY, &resp.cursor.to_string());
+    Ok(true)
+}
+
+/// App-level round: serialized, and tells the UI to refresh afterwards.
+pub fn run_once(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let Ok(_guard) = state.sync_lock.try_lock() else { return Ok(()) };
+    let settings = state.settings.lock().unwrap().clone();
+    if run(&state.db, &settings)? {
+        let _ = app.emit("synced", ());
+    }
     Ok(())
 }
 
