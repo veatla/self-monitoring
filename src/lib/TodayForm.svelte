@@ -1,5 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { Button } from "$lib/components/ui/button";
+  import { Checkbox } from "$lib/components/ui/checkbox";
+  import { Input } from "$lib/components/ui/input";
+  import { Label } from "$lib/components/ui/label";
+  import { Textarea } from "$lib/components/ui/textarea";
+  import { cn } from "$lib/utils";
   import { completeDay, getToday, setTaskDone, skipDay, type DayRecord, type DayTask } from "$lib/api";
 
   let { onfinished, large = false }: { onfinished?: () => void; large?: boolean } = $props();
@@ -59,116 +65,41 @@
   }
 </script>
 
-<div class="form" class:large>
-  <p class="remaining">
+<div class={cn("flex w-[min(480px,100%)] flex-col gap-4", large && "w-[min(560px,100%)]")}>
+  <p class="text-muted-foreground text-sm">
     {#if day?.status === "done"}Сегодня уже выполнено{:else if day?.status === "skipped"}Сегодня пропущено{:else}Осталось: {remaining}{/if}
   </p>
-  <ul>
+  <ul class="flex flex-col gap-3">
     {#each tasks as task (task.id)}
       <li>
-        <label>
-          <input type="checkbox" checked={task.done} onchange={() => toggle(task)} />
-          <span class:done={task.done}>{task.title}: {task.count}</span>
-        </label>
+        <Label class={cn("cursor-pointer gap-3", large ? "text-3xl" : "text-lg")}>
+          <Checkbox
+            class={large ? "size-8 [&_svg]:size-6" : "size-6 [&_svg]:size-5"}
+            checked={task.done}
+            onCheckedChange={() => toggle(task)}
+          />
+          <span class={cn(task.done && "text-muted-foreground line-through")}>{task.title}: {task.count}</span>
+        </Label>
       </li>
     {/each}
   </ul>
 
-  <div class="notes">
-    <label>
-      Вес, кг (необязательно)
-      <input bind:value={weight} inputmode="decimal" placeholder="80.5" size="8" />
-    </label>
-    <label>
-      Комментарий (необязательно)
-      <textarea bind:value={comment} rows="3" placeholder="Что делал дополнительно"></textarea>
-    </label>
+  <div class="flex flex-col gap-3">
+    <div class="flex flex-col gap-1.5">
+      <Label for="weight">Вес, кг (необязательно)</Label>
+      <Input id="weight" class="w-32" bind:value={weight} inputmode="decimal" placeholder="80.5" />
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <Label for="comment">Комментарий (необязательно)</Label>
+      <Textarea id="comment" bind:value={comment} rows={3} placeholder="Что делал дополнительно" />
+    </div>
   </div>
 
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if error}<p class="text-destructive text-sm">{error}</p>{/if}
 
-  <div class="actions">
-    <button onclick={() => submit(completeDay)} disabled={remaining > 0 || tasks.length === 0 || busy}>Готово</button>
-    <button class="secondary" onclick={() => submit(skipDay)} disabled={busy}>Пропустить на этот раз</button>
+  <div class="flex flex-wrap gap-2">
+    <Button size="lg" onclick={() => submit(completeDay)} disabled={remaining > 0 || tasks.length === 0 || busy}>Готово</Button>
+    <Button size="lg" variant="secondary" onclick={() => submit(skipDay)} disabled={busy}>Пропустить на этот раз</Button>
   </div>
-  <p class="hint">Если пропустить и ничего не сделать, день будет отмечен как пропущенный.</p>
+  <p class="text-muted-foreground text-xs">Если пропустить и ничего не сделать, день будет отмечен как пропущенный.</p>
 </div>
-
-<style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-    width: min(480px, 100%);
-    box-sizing: border-box;
-  }
-  p {
-    margin: 0;
-  }
-  .remaining {
-    opacity: 0.8;
-  }
-  ul {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    font-size: 1.3rem;
-  }
-  .large ul {
-    font-size: 2rem;
-  }
-  li {
-    margin: 0.6rem 0;
-  }
-  label {
-    display: flex;
-    gap: 1rem;
-    align-items: center;
-    cursor: pointer;
-  }
-  input[type="checkbox"] {
-    width: 1.6rem;
-    height: 1.6rem;
-  }
-  .large input[type="checkbox"] {
-    width: 2rem;
-    height: 2rem;
-  }
-  .done {
-    text-decoration: line-through;
-    opacity: 0.5;
-  }
-  .notes {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-  }
-  .notes label {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.3rem;
-    font-size: 1rem;
-    cursor: default;
-  }
-  textarea {
-    font: inherit;
-    padding: 0.5rem;
-    border-radius: 6px;
-    border: 1px solid #3a3f4e;
-    background: #1b1e27;
-    color: inherit;
-    resize: vertical;
-  }
-  .actions {
-    display: flex;
-    gap: 0.8rem;
-    flex-wrap: wrap;
-  }
-  .error {
-    color: #f87171;
-  }
-  .hint {
-    opacity: 0.55;
-    font-size: 0.9rem;
-  }
-</style>

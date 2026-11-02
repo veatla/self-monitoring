@@ -20,6 +20,10 @@ pub struct AppState {
     allow_registration: bool,
     /// Media storage; the gallery endpoints answer 503 while this is `None`.
     s3: Option<s3::S3Config>,
+    /// Signs preview URLs.
+    thumb_secret: Vec<u8>,
+    /// Limits how many previews are generated at once.
+    gate: tokio::sync::Semaphore,
 }
 
 pub type Shared = Arc<AppState>;
@@ -30,7 +34,7 @@ impl AppState {
     }
 
     pub fn with_storage(conn: Connection, allow_registration: bool, s3: Option<s3::S3Config>) -> rusqlite::Result<Shared> {
-        conn.execute_batch(media::SCHEMA)?;
+        let thumb_secret = media::migrate(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY,
@@ -63,7 +67,7 @@ impl AppState {
             CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
         )?;
-        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3 }))
+        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3, thumb_secret, gate: tokio::sync::Semaphore::new(2) }))
     }
 }
 
@@ -75,6 +79,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/media/init", post(media::init))
         .route("/api/media/complete", post(media::complete))
         .route("/api/media/list", post(media::list))
+        .route("/api/media/albums", post(media::albums))
+        .route("/api/media/thumb/{id}", axum::routing::get(media::thumb))
         .route("/api/media/delete", post(media::delete))
         .with_state(state)
 }
@@ -414,7 +420,7 @@ mod tests {
     }
 
     fn media_app() -> Router {
-        let s3 = s3::S3Config::new("https://s3.us-west-004.backblazeb2.com", None, "bkt".into(), "kid".into(), "secret".into());
+        let s3 = s3::S3Config::new("http://127.0.0.1:1", Some("us-west-004".into()), "bkt".into(), "kid".into(), "secret".into());
         router(AppState::with_storage(Connection::open_in_memory().unwrap(), true, s3).unwrap())
     }
 
@@ -440,7 +446,7 @@ mod tests {
         let (s, r) = call(&app, "/api/media/init", Some(&a), init).await;
         assert_eq!(s, StatusCode::OK);
         let id = r["id"].as_str().unwrap().to_string();
-        assert!(r["upload_url"].as_str().unwrap().starts_with("https://s3.us-west-004.backblazeb2.com/bkt/1/"));
+        assert!(r["upload_url"].as_str().unwrap().starts_with("http://127.0.0.1:1/bkt/1/"));
         assert!(r["thumb_upload_url"].as_str().unwrap().contains(".thumb.jpg?"));
 
         // Not listed until the client confirms the upload.
@@ -483,9 +489,113 @@ mod tests {
         let (_, p1) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"limit": 2})).await;
         assert_eq!(p1["items"].as_array().unwrap().len(), 2);
         assert_eq!(p1["items"][0]["taken_at"], 2);
-        let before = p1["next_before"].as_i64().unwrap();
+        let before = p1["next_before"].clone();
+        assert!(before["taken_at"].is_i64());
         let (_, p2) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"limit": 2, "before": before})).await;
         assert_eq!(p2["items"].as_array().unwrap().len(), 1);
         assert!(p2["next_before"].is_null());
+    }
+
+    async fn upload(app: &Router, t: &str, taken_at: i64) -> String {
+        let (_, r) = call(app, "/api/media/init", Some(t), serde_json::json!({"kind": "photo", "content_type": "image/jpeg", "size": 10, "taken_at": taken_at})).await;
+        call(app, "/api/media/complete", Some(t), serde_json::json!({"id": r["id"]})).await;
+        r["id"].as_str().unwrap().to_string()
+    }
+
+    async fn get(app: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let resp = app.clone().oneshot(Request::get(uri).body(Body::empty()).unwrap()).await.unwrap();
+        let (status, headers) = (resp.status(), resp.headers().clone());
+        (status, headers, resp.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    #[tokio::test]
+    async fn albums_group_by_local_day_and_list_filters_by_day() {
+        let app = media_app();
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let t = a["token"].as_str().unwrap().to_string();
+        // 2026-01-01 23:30 UTC, 2026-01-02 00:30 UTC (the same local day at UTC+3), 2026-01-05 12:00 UTC.
+        let base = 1_767_225_600_000; // 2026-01-01T00:00:00Z
+        let late = base + 23 * 3_600_000 + 1_800_000;
+        for ts in [late, late + 3_600_000, base + 4 * DAY + 12 * 3_600_000] {
+            upload(&app, &t, ts).await;
+        }
+
+        let (_, alb) = call(&app, "/api/media/albums", Some(&t), serde_json::json!({"tz_offset_min": 180})).await;
+        let days: Vec<_> = alb["albums"].as_array().unwrap().iter().map(|a| (a["day"].as_str().unwrap(), a["count"].as_i64().unwrap())).collect();
+        assert_eq!(days, vec![("2026-01-05", 1), ("2026-01-02", 2)]);
+        assert!(alb["albums"][0]["cover_thumb_url"].as_str().unwrap().starts_with("/api/media/thumb/"));
+
+        // In UTC the same files fall on different days.
+        let (_, utc) = call(&app, "/api/media/albums", Some(&t), serde_json::json!({"tz_offset_min": 0})).await;
+        assert_eq!(utc["albums"].as_array().unwrap().len(), 3);
+
+        let (_, one) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"day": "2026-01-02", "tz_offset_min": 180})).await;
+        assert_eq!(one["items"].as_array().unwrap().len(), 2);
+        let (s, _) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"day": "nope"})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        let (_, page) = call(&app, "/api/media/albums", Some(&t), serde_json::json!({"tz_offset_min": 180, "limit": 1})).await;
+        assert_eq!(page["next_before"], "2026-01-05");
+        let (_, rest) = call(&app, "/api/media/albums", Some(&t), serde_json::json!({"tz_offset_min": 180, "before": "2026-01-05"})).await;
+        assert_eq!(rest["albums"][0]["day"], "2026-01-02");
+    }
+
+    #[tokio::test]
+    async fn list_is_ordered_by_capture_time_not_upload_time() {
+        let app = media_app();
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let t = a["token"].as_str().unwrap().to_string();
+        upload(&app, &t, 200).await;
+        upload(&app, &t, 100).await; // uploaded later but older
+        upload(&app, &t, 300).await;
+        let (_, l) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"limit": 2})).await;
+        let order: Vec<_> = l["items"].as_array().unwrap().iter().map(|i| i["taken_at"].as_i64().unwrap()).collect();
+        assert_eq!(order, vec![300, 200]);
+        let (_, l2) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"limit": 2, "before": l["next_before"]})).await;
+        assert_eq!(l2["items"][0]["taken_at"], 100);
+    }
+
+    #[tokio::test]
+    async fn preview_urls_are_stable_signed_and_cacheable() {
+        let app = media_app();
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let t = a["token"].as_str().unwrap().to_string();
+        let id = upload(&app, &t, 1).await;
+
+        let first = call(&app, "/api/media/list", Some(&t), serde_json::json!({})).await.1["items"][0]["thumb_url"].as_str().unwrap().to_string();
+        let second = call(&app, "/api/media/list", Some(&t), serde_json::json!({})).await.1["items"][0]["thumb_url"].as_str().unwrap().to_string();
+        assert_eq!(first, second, "the URL must not change or the device cache never hits");
+
+        let (s, _, _) = get(&app, &format!("/api/media/thumb/{id}?sig=00")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, _, _) = get(&app, "/api/media/thumb/unknown?sig=zz").await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        // A stored preview is served with long-lived caching headers.
+        let png = {
+            let mut buf = Vec::new();
+            let img = image::RgbImage::from_pixel(800, 400, image::Rgb([200, 30, 30]));
+            image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png).unwrap();
+            buf
+        };
+        let thumb = media::make_thumb(&png).unwrap();
+        let decoded = image::load_from_memory(&thumb).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (400, 200));
+
+        // Reach into the same database through the router's state to store it.
+        let st = AppState::with_storage(Connection::open_in_memory().unwrap(), true, None).unwrap();
+        st.conn.lock().unwrap().execute(
+            "INSERT INTO media (id, user_id, kind, content_type, size, taken_at, object_key, thumb) VALUES ('abc', 1, 'photo', 'image/jpeg', 1, 1, 'k', ?1)",
+            params![thumb],
+        ).unwrap();
+        let router = router(st.clone());
+        let ok = media::thumb_path(&st.thumb_secret, "abc");
+        let (s, h, body) = get(&router, &ok).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h["content-type"], "image/jpeg");
+        assert!(h["cache-control"].to_str().unwrap().contains("immutable"));
+        assert_eq!(body, thumb);
     }
 }

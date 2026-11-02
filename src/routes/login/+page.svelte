@@ -5,6 +5,10 @@
   import { auth, refreshAuth } from "$lib/auth.svelte";
   import { DEFAULT_SERVER_URL } from "$lib/config";
   import { isAndroid } from "$lib/platform";
+  import { Button } from "$lib/components/ui/button";
+  import * as Card from "$lib/components/ui/card";
+  import { Input } from "$lib/components/ui/input";
+  import { Label } from "$lib/components/ui/label";
 
   let username = $state("");
   let password = $state("");
@@ -30,61 +34,40 @@
   }
 </script>
 
-<main>
-  <h1>Вход</h1>
-  <form onsubmit={(e) => { e.preventDefault(); submit(false); }}>
-    <label>Логин <input bind:value={username} autocomplete="username" /></label>
-    <label>
-      Пароль (от 8 символов)
-      <input type="password" bind:value={password} autocomplete="current-password" />
-    </label>
-    {#if error}<p class="error">{error}</p>{/if}
-    <div class="row">
-      <button type="submit" disabled={busy}>Войти</button>
-      <button type="button" class="secondary" disabled={busy} onclick={() => submit(true)}>
-        Зарегистрироваться
-      </button>
-    </div>
-  </form>
+<main class="mx-auto flex max-w-sm flex-col gap-4 px-4 py-8">
+  <Card.Root>
+    <Card.Header>
+      <Card.Title class="text-base">Вход</Card.Title>
+    </Card.Header>
+    <Card.Content>
+      <form
+        class="flex flex-col gap-3"
+        onsubmit={(e) => {
+          e.preventDefault();
+          submit(false);
+        }}
+      >
+        <div class="flex flex-col gap-1.5">
+          <Label for="username">Логин</Label>
+          <Input id="username" bind:value={username} autocomplete="username" />
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <Label for="password">Пароль (от 8 символов)</Label>
+          <Input id="password" type="password" bind:value={password} autocomplete="current-password" />
+        </div>
+        {#if error}<p class="text-destructive text-xs">{error}</p>{/if}
+        <div class="flex flex-wrap gap-2">
+          <Button type="submit" size="lg" disabled={busy}>Войти</Button>
+          <Button type="button" variant="secondary" size="lg" disabled={busy} onclick={() => submit(true)}>
+            Зарегистрироваться
+          </Button>
+        </div>
+      </form>
+    </Card.Content>
+  </Card.Root>
   {#if !auth.loggedIn}
-    <p class="hint">Упражнения и напоминания работают и без входа, вход нужен для приложения и синхронизации.</p>
+    <p class="text-muted-foreground text-xs">
+      Упражнения и напоминания работают и без входа, вход нужен для приложения и синхронизации.
+    </p>
   {/if}
 </main>
-
-<style>
-  main {
-    max-width: 380px;
-    margin: 0 auto;
-    padding: 2rem 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  h1 {
-    margin: 0;
-  }
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-  .row {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-  .error {
-    color: #f87171;
-    margin: 0;
-  }
-  .hint {
-    opacity: 0.55;
-    font-size: 0.9rem;
-    margin: 0;
-  }
-</style>

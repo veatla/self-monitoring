@@ -69,32 +69,32 @@
   figcaption {
     font-size: 0.95rem;
     margin-bottom: 0.3rem;
-    opacity: 0.8;
+    color: var(--muted-foreground);
   }
   svg {
     width: 100%;
     height: auto;
   }
   .axis {
-    stroke: #3a3f4e;
+    stroke: var(--border);
   }
   .tick {
-    fill: #9aa0b0;
+    fill: var(--muted-foreground);
     font-size: 11px;
   }
   .line {
     fill: none;
-    stroke: #3b82f6;
+    stroke: var(--chart-2);
     stroke-width: 2;
   }
   .dot {
-    fill: #3b82f6;
+    fill: var(--chart-2);
   }
   .bar {
-    fill: #22c55e;
+    fill: var(--chart-2);
   }
   .empty {
-    opacity: 0.5;
+    color: var(--muted-foreground);
     margin: 0;
   }
 </style>

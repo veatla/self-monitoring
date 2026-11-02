@@ -5,6 +5,7 @@ control-myself: десктопное приложение (Windows), котор�
 ## Стек
 
 - Tauri v2 (Rust, edition 2024), SvelteKit 2 + Svelte 5 (runes), adapter-static в режиме SPA, bun.
+- UI: Tailwind v4 (`@tailwindcss/vite`) + shadcn-svelte (стиль mira, компоненты в `src/lib/components/ui`, добавлять через `bun x shadcn-svelte@latest add <имя>`), иконки `@lucide/svelte`. Тема только тёмная (`class="dark"` в `app.html`), цвета в `src/app.css`, подключён в `+layout.svelte`. Фон под системными панелями Android (`MainActivity.kt`) должен совпадать с `--background`.
 - Телефон отложен. Весь desktop-код под `#[cfg(desktop)]`, на mobile собирается только пустой билдер.
 
 ## Команды
@@ -28,7 +29,7 @@ control-myself: десктопное приложение (Windows), котор�
 - `db.rs` - SQLite (`control-myself.db` в app config dir): таблицы `days` (один документ на дату), `steps`, `meta`.
 - `days.rs` - правила дня: показывать ли упражнения (не показываем, если день `done` или `skipped`), статусы, итог дня.
 - `sync.rs` - клиент синхронизации (push грязных дней, pull по `cursor`), фон раз в 5 минут и после правок.
-- `media.rs` - команды галереи (`media_init/complete/list/delete`), ходят только на сервер синхронизации; байты файлов уходят из webview напрямую в B2 по presigned URL (`src/lib/media.ts`, превью делается в JS). Экран: `src/routes/media`.
+- `media.rs` - команды галереи (`media_init/complete/list/delete`), ходят только на сервер синхронизации; байты файлов уходят из webview напрямую в B2 по presigned URL (`src/lib/media.ts`, превью делается в JS). Экран: `src/routes/media` (лента по дням, альбомы по дням, бесконечная прокрутка через IntersectionObserver). Превью фото делает сервер, URL превью стабильный и кэшируется веб-вью (`immutable`), не менять формат URL без нужды.
 - `commands.rs` - команды для фронтенда; обёртки в `src/lib/api.ts`.
 - `src/routes/`: `calendar` (главная), `settings`, `overlay/exercises`, `overlay/rest`, `overlay/pause-hint`, `game-prompt`. График: `src/lib/Chart.svelte`.
 - Android (`src-tauri/gen/android/app/src/main/java/com/dadada/self_monitoring/`): вместо захвата экрана уведомления. `Scheduler` (AlarmManager) ставит напоминания (по умолчанию 10:00 и 18:00) и отчёт (22:00); `AlarmReceiver` показывает уведомление с кнопками «Сделал»/«Пропустить» (`ActionReceiver`), а в время отчёта запускает `ReportWorker` (WorkManager): шаги из Health Connect (`StepsReader`), `sync`, при ошибке уведомление «Не удалось отправить» и повторы раз в 30 минут (до 8 попыток). `BootReceiver` переставляет будильники после перезагрузки.

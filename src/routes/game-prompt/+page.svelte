@@ -2,6 +2,9 @@
   import { page } from "$app/state";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { addGame, ignoreExe, type GameKind } from "$lib/api";
+  import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
+  import { Label } from "$lib/components/ui/label";
 
   const exe = $derived(page.url.searchParams.get("exe") ?? "");
   let pauseKey = $state("Esc");
@@ -17,26 +20,17 @@
   }
 </script>
 
-<main>
-  <h2>Добавить <code>{exe}</code> в список игр?</h2>
-  <label>
-    Клавиша паузы
-    <input bind:value={pauseKey} size="8" />
-  </label>
-  <button onclick={() => choose("focus")}>Да, требует концентрации (отдых для глаз включён)</button>
-  <button class="secondary" onclick={() => choose("casual")}>Да, но без постоянного внимания (отдых выключен)</button>
-  <button class="secondary" onclick={notGame}>Это не игра</button>
+<main class="flex flex-col gap-3 p-5">
+  <h2 class="text-sm font-semibold">Добавить <code class="bg-muted rounded px-1">{exe}</code> в список игр?</h2>
+  <div class="flex items-center gap-2">
+    <Label for="pause-key">Клавиша паузы</Label>
+    <Input id="pause-key" class="w-24" bind:value={pauseKey} />
+  </div>
+  <Button size="lg" class="h-auto py-2 whitespace-normal" onclick={() => choose("focus")}>
+    Да, требует концентрации (отдых для глаз включён)
+  </Button>
+  <Button size="lg" variant="secondary" class="h-auto py-2 whitespace-normal" onclick={() => choose("casual")}>
+    Да, но без постоянного внимания (отдых выключен)
+  </Button>
+  <Button size="lg" variant="ghost" onclick={notGame}>Это не игра</Button>
 </main>
-
-<style>
-  main {
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-    padding: 1.2rem;
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.2rem;
-  }
-</style>

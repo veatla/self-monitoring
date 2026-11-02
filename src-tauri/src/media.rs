@@ -57,12 +57,53 @@ pub async fn media_complete(state: State<'_, AppState>, id: String) -> Result<()
     post(&state, "complete", json!({ "id": id })).map(|_| ())
 }
 
-/// One page of the gallery, newest first: `{items, next_before}`.
+/// Preview URLs come from the server as paths. Make them absolute so the web
+/// view can load them (and keep them in its HTTP cache, they never change).
+fn absolutize(state: &AppState, value: &mut Value, list: &str, field: &str) {
+    let base = base_url(&state.settings.lock().unwrap().server_url);
+    if let Some(items) = value.get_mut(list).and_then(Value::as_array_mut) {
+        for item in items {
+            if let Some(Value::String(url)) = item.get_mut(field) {
+                if url.starts_with('/') {
+                    *url = format!("{base}{url}");
+                }
+            }
+        }
+    }
+}
+
+/// One page of the gallery, newest first: `{items, next_before}`. `day`
+/// (`YYYY-MM-DD`) limits it to one album. `before` is the previous page's `next_before`.
 #[tauri::command]
-pub async fn media_list(state: State<'_, AppState>, before: Option<i64>) -> Result<Value, String> {
-    post(&state, "list", json!({ "before": before, "limit": 60 }))?
+pub async fn media_list(
+    state: State<'_, AppState>,
+    before: Option<Value>,
+    day: Option<String>,
+    tz_offset_min: i64,
+) -> Result<Value, String> {
+    let mut page: Value = post(
+        &state,
+        "list",
+        json!({ "before": before, "day": day, "tz_offset_min": tz_offset_min, "limit": 60 }),
+    )?
+    .into_json()
+    .map_err(|e| e.to_string())?;
+    absolutize(&state, &mut page, "items", "thumb_url");
+    Ok(page)
+}
+
+/// One album per day: `{albums: [{day, count, cover_thumb_url}], next_before}`.
+#[tauri::command]
+pub async fn media_albums(
+    state: State<'_, AppState>,
+    before: Option<String>,
+    tz_offset_min: i64,
+) -> Result<Value, String> {
+    let mut page: Value = post(&state, "albums", json!({ "before": before, "tz_offset_min": tz_offset_min }))?
         .into_json()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    absolutize(&state, &mut page, "albums", "cover_thumb_url");
+    Ok(page)
 }
 
 #[tauri::command]

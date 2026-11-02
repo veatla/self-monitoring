@@ -20,31 +20,8 @@
   });
 </script>
 
-<main>
-  <h1>Отдых для глаз</h1>
-  <p class="hint">Посмотри вдаль</p>
-  <div class="timer">{Math.max(left, 0)}</div>
+<main class="bg-background flex h-screen flex-col items-center justify-center">
+  <h1 class="text-5xl font-bold">Отдых для глаз</h1>
+  <p class="text-muted-foreground mt-3 text-2xl">Посмотри вдаль</p>
+  <div class="text-[10rem] leading-none font-bold tabular-nums">{Math.max(left, 0)}</div>
 </main>
-
-<style>
-  main {
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: #0b0d12;
-  }
-  h1 {
-    font-size: 3rem;
-    margin: 0;
-  }
-  .hint {
-    font-size: 1.5rem;
-    opacity: 0.7;
-  }
-  .timer {
-    font-size: 10rem;
-    font-weight: 700;
-  }
-</style>

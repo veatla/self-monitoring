@@ -56,7 +56,7 @@ class MainActivity : TauriActivity() {
    */
   private fun keepContentOutOfSystemBars() {
     val content = findViewById<View>(android.R.id.content)
-    content.setBackgroundColor(Color.parseColor("#12141A"))
+    content.setBackgroundColor(Color.parseColor("#09090B"))
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       val bars = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or

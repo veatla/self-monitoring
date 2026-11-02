@@ -1,5 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { LogOut, Plus, RefreshCw, Save, Trash } from "@lucide/svelte";
+  import { Button } from "$lib/components/ui/button";
+  import * as Card from "$lib/components/ui/card";
+  import { Input } from "$lib/components/ui/input";
+  import { Label } from "$lib/components/ui/label";
+  import * as NativeSelect from "$lib/components/ui/native-select";
+  import { Switch } from "$lib/components/ui/switch";
   import { goto } from "$app/navigation";
   import { auth, refreshAuth } from "$lib/auth.svelte";
   import { isAndroid } from "$lib/platform";
@@ -76,134 +83,130 @@
   }
 </script>
 
-{#if settings}
-  <main>
-    <h1>Настройки</h1>
+{#snippet field(id: string, label: string)}
+  <Label for={id}>{label}</Label>
+{/snippet}
 
-    <section>
-      <h2>Упражнения</h2>
-      {#each settings.tasks as task (task.id)}
-        <div class="row">
-          <input bind:value={task.title} placeholder="Название" />
-          <input type="number" min="1" bind:value={task.count} />
-          <button class="secondary" onclick={() => removeTask(task.id)}>Удалить</button>
-        </div>
-      {/each}
-      <button class="secondary" onclick={addTask}>Добавить упражнение</button>
-    </section>
+{#if settings}
+  <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <Card.Root>
+      <Card.Header><Card.Title class="text-sm">Упражнения</Card.Title></Card.Header>
+      <Card.Content class="flex flex-col gap-2">
+        {#each settings.tasks as task (task.id)}
+          <div class="flex items-center gap-2">
+            <Input class="flex-1" bind:value={task.title} placeholder="Название" />
+            <Input class="w-20" type="number" min="1" bind:value={task.count} />
+            <Button variant="ghost" size="icon" onclick={() => removeTask(task.id)} aria-label="Удалить"><Trash /></Button>
+          </div>
+        {/each}
+        <Button variant="secondary" class="self-start" onclick={addTask}><Plus /> Добавить упражнение</Button>
+      </Card.Content>
+    </Card.Root>
 
     {#if isAndroid}
-      <section>
-        <h2>Уведомления</h2>
-        <label>
-          Напоминания (время через запятую)
-          <input
-            value={settings.reminder_times.join(", ")}
-            placeholder="10:00, 18:00"
-            onchange={(e) =>
-              settings && (settings.reminder_times = e.currentTarget.value.split(",").map((s) => s.trim()).filter(Boolean))}
-          />
-        </label>
-        <label>Отправка отчёта за день <input bind:value={settings.report_time} placeholder="22:00" size="6" /></label>
-        <p class="muted">Новое расписание применится, когда вы выйдете из приложения.</p>
-      </section>
+      <Card.Root>
+        <Card.Header><Card.Title class="text-sm">Уведомления</Card.Title></Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <div class="flex flex-col gap-1.5">
+            {@render field("reminders", "Напоминания (время через запятую)")}
+            <Input
+              id="reminders"
+              value={settings.reminder_times.join(", ")}
+              placeholder="10:00, 18:00"
+              onchange={(e) =>
+                settings && (settings.reminder_times = e.currentTarget.value.split(",").map((s) => s.trim()).filter(Boolean))}
+            />
+          </div>
+          <div class="flex flex-col gap-1.5">
+            {@render field("report", "Отправка отчёта за день")}
+            <Input id="report" class="w-28" bind:value={settings.report_time} placeholder="22:00" />
+          </div>
+          <p class="text-muted-foreground text-xs">Новое расписание применится, когда вы выйдете из приложения.</p>
+        </Card.Content>
+      </Card.Root>
     {:else}
-    <section>
-      <h2>Отдых для глаз</h2>
-      <label><input type="checkbox" bind:checked={settings.eyes_break_enabled} /> Включён</label>
-      <label>Интервал, минут <input type="number" min="1" bind:value={settings.break_interval_min} /></label>
-      <label>Длительность, секунд <input type="number" min="5" bind:value={settings.break_duration_sec} /></label>
-    </section>
+      <Card.Root>
+        <Card.Header><Card.Title class="text-sm">Отдых для глаз</Card.Title></Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <Label class="gap-3"><Switch bind:checked={settings.eyes_break_enabled} /> Включён</Label>
+          <div class="flex items-center gap-3">
+            {@render field("interval", "Интервал, минут")}
+            <Input id="interval" class="w-24" type="number" min="1" bind:value={settings.break_interval_min} />
+          </div>
+          <div class="flex items-center gap-3">
+            {@render field("duration", "Длительность, секунд")}
+            <Input id="duration" class="w-24" type="number" min="5" bind:value={settings.break_duration_sec} />
+          </div>
+        </Card.Content>
+      </Card.Root>
 
-    <section>
-      <h2>Игры</h2>
-      {#each settings.games as game (game.exe)}
-        <div class="row">
-          <code>{game.exe}</code>
-          <select bind:value={game.kind}>
-            <option value="focus">Требует концентрации</option>
-            <option value="casual">Без постоянного внимания</option>
-          </select>
-          <label>Пауза <input bind:value={game.pause_key} size="6" /></label>
-          <button class="secondary" onclick={() => removeGame(game.exe)}>Удалить</button>
-        </div>
-      {:else}
-        <p class="muted">Пока пусто. Игры добавятся после закрытия fullscreen-приложения.</p>
-      {/each}
-    </section>
+      <Card.Root>
+        <Card.Header><Card.Title class="text-sm">Игры</Card.Title></Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          {#each settings.games as game (game.exe)}
+            <div class="flex flex-wrap items-center gap-2">
+              <code class="bg-muted rounded px-1.5 py-0.5 text-xs">{game.exe}</code>
+              <NativeSelect.Root bind:value={game.kind}>
+                <NativeSelect.Option value="focus">Требует концентрации</NativeSelect.Option>
+                <NativeSelect.Option value="casual">Без постоянного внимания</NativeSelect.Option>
+              </NativeSelect.Root>
+              <Label class="gap-2">Пауза <Input class="w-20" bind:value={game.pause_key} /></Label>
+              <Button variant="ghost" size="icon" onclick={() => removeGame(game.exe)} aria-label="Удалить"><Trash /></Button>
+            </div>
+          {:else}
+            <p class="text-muted-foreground text-xs">Пока пусто. Игры добавятся после закрытия fullscreen-приложения.</p>
+          {/each}
+        </Card.Content>
+      </Card.Root>
 
-    <section>
-      <h2>Хоткеи</h2>
-      <label>Вкл/выкл отдых <input bind:value={settings.toggle_hotkey} /></label>
-      <label>Аварийно закрыть оверлей <input bind:value={settings.emergency_hotkey} /></label>
-    </section>
+      <Card.Root>
+        <Card.Header><Card.Title class="text-sm">Хоткеи</Card.Title></Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <div class="flex flex-col gap-1.5">
+            {@render field("hk-toggle", "Вкл/выкл отдых")}
+            <Input id="hk-toggle" bind:value={settings.toggle_hotkey} />
+          </div>
+          <div class="flex flex-col gap-1.5">
+            {@render field("hk-emergency", "Аварийно закрыть оверлей")}
+            <Input id="hk-emergency" bind:value={settings.emergency_hotkey} />
+          </div>
+        </Card.Content>
+      </Card.Root>
 
-    <section>
-      <h2>Система</h2>
-      <label><input type="checkbox" bind:checked={autostart} /> Запускать при входе в Windows</label>
-      <label>
-        Пользователи без упражнений (через запятую)
-        <input
-          value={settings.excluded_users.join(", ")}
-          onchange={(e) =>
-            settings && (settings.excluded_users = e.currentTarget.value.split(",").map((s) => s.trim()).filter(Boolean))}
-        />
-      </label>
-    </section>
+      <Card.Root>
+        <Card.Header><Card.Title class="text-sm">Система</Card.Title></Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <Label class="gap-3"><Switch bind:checked={autostart} /> Запускать при входе в Windows</Label>
+          <div class="flex flex-col gap-1.5">
+            {@render field("excluded", "Пользователи без упражнений (через запятую)")}
+            <Input
+              id="excluded"
+              value={settings.excluded_users.join(", ")}
+              onchange={(e) =>
+                settings && (settings.excluded_users = e.currentTarget.value.split(",").map((s) => s.trim()).filter(Boolean))}
+            />
+          </div>
+        </Card.Content>
+      </Card.Root>
     {/if}
 
-    <div class="row">
-      <button onclick={save}>Сохранить</button>
-      <span>{status}</span>
+    <div class="flex items-center gap-3">
+      <Button size="lg" onclick={save}><Save /> Сохранить</Button>
+      <span class="text-muted-foreground text-xs">{status}</span>
     </div>
 
-    <section>
-      <h2>Синхронизация</h2>
-      <p class="muted">Вы вошли как {settings.sync_username}</p>
-      <div class="row">
-        <button onclick={syncManually}>Синхронизировать</button>
-        <button class="secondary" onclick={logout}>Выйти</button>
-      </div>
-      {#if syncStatus}<span>{syncStatus}</span>{/if}
-    </section>
+    <Card.Root>
+      <Card.Header>
+        <Card.Title class="text-sm">Синхронизация</Card.Title>
+        <Card.Description>Вы вошли как {settings.sync_username}</Card.Description>
+      </Card.Header>
+      <Card.Content class="flex flex-col gap-3">
+        <div class="flex flex-wrap gap-2">
+          <Button onclick={syncManually}><RefreshCw /> Синхронизировать</Button>
+          <Button variant="secondary" onclick={logout}><LogOut /> Выйти</Button>
+        </div>
+        {#if syncStatus}<span class="text-muted-foreground text-xs">{syncStatus}</span>{/if}
+      </Card.Content>
+    </Card.Root>
   </main>
 {/if}
-
-<style>
-  main {
-    max-width: 720px;
-    margin: 0 auto;
-    padding: 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.2rem;
-  }
-  h1,
-  h2 {
-    margin: 0;
-  }
-  h2 {
-    font-size: 1.1rem;
-    margin-bottom: 0.5rem;
-  }
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    align-items: flex-start;
-  }
-  .row {
-    display: flex;
-    gap: 0.6rem;
-    align-items: center;
-  }
-  label {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .muted {
-    opacity: 0.6;
-    margin: 0;
-  }
-</style>

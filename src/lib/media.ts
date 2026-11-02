@@ -32,15 +32,6 @@ function drawToJpeg(source: CanvasImageSource, width: number, height: number): P
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
 }
 
-async function photoThumb(file: File): Promise<Blob | null> {
-  const bitmap = await createImageBitmap(file);
-  try {
-    return await drawToJpeg(bitmap, bitmap.width, bitmap.height);
-  } finally {
-    bitmap.close();
-  }
-}
-
 function videoThumb(file: File): Promise<Blob | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -61,31 +52,68 @@ function videoThumb(file: File): Promise<Blob | null> {
   });
 }
 
-/** A small JPEG preview, or null when the format cannot be decoded here (e.g. HEIC on desktop). */
-async function makeThumb(file: File, kind: MediaKind): Promise<Blob | null> {
+/** A small JPEG frame of a video, or null when it cannot be decoded here. */
+async function makeVideoThumb(file: File): Promise<Blob | null> {
   try {
-    return kind === "photo" ? await photoThumb(file) : await videoThumb(file);
+    return await videoThumb(file);
   } catch {
     return null;
   }
 }
 
-function put(url: string, body: Blob, contentType: string, onProgress?: (fraction: number) => void): Promise<void> {
+export interface UploadOptions {
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Хранилище ответило кодом ${status}`);
+  }
+}
+
+function putOnce(url: string, body: Blob, contentType: string, opts: UploadOptions): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     xhr.setRequestHeader("Content-Type", contentType);
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    xhr.upload.onprogress = (e) => e.lengthComputable && opts.onProgress?.(e.loaded / e.total);
     xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Хранилище ответило кодом ${xhr.status}`));
+      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new HttpError(xhr.status));
     xhr.onerror = () =>
       reject(new Error("Не удалось отправить файл в хранилище (проверьте CORS на бакете B2 и сеть)"));
+    xhr.onabort = () => reject(new DOMException("Отменено", "AbortError"));
+    opts.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    if (opts.signal?.aborted) return xhr.abort();
     xhr.send(body);
   });
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * B2 sometimes answers 500/503 and asks clients to retry, so server errors and
+ * network failures are retried with a short backoff. 4xx errors are not.
+ */
+async function put(url: string, body: Blob, contentType: string, opts: UploadOptions): Promise<void> {
+  const delays = [1000, 3000, 7000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await putOnce(url, body, contentType, opts);
+    } catch (e) {
+      const retryable = !(e instanceof DOMException) && (!(e instanceof HttpError) || e.status >= 500);
+      if (!retryable || attempt >= delays.length) throw e;
+      opts.onProgress?.(0);
+      await sleep(delays[attempt]);
+      if (opts.signal?.aborted) throw new DOMException("Отменено", "AbortError");
+    }
+  }
+}
+
+export const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
 /** Uploads one file to B2 through a presigned URL. Nothing is written to the device gallery. */
-export async function uploadMedia(file: File, onProgress?: (fraction: number) => void): Promise<void> {
+export async function uploadMedia(file: File, opts: UploadOptions = {}): Promise<void> {
   const contentType = contentTypeOf(file);
   const kind: MediaKind | null = contentType.startsWith("image/")
     ? "photo"
@@ -94,7 +122,8 @@ export async function uploadMedia(file: File, onProgress?: (fraction: number) =>
       : null;
   if (!kind) throw new Error(`Неподдерживаемый тип файла: ${file.name}`);
 
-  const thumb = await makeThumb(file, kind);
+  // The server makes photo previews itself; it cannot decode video, so those come from here.
+  const thumb = kind === "video" ? await makeVideoThumb(file) : null;
   const target = await mediaInit({
     kind,
     contentType,
@@ -102,7 +131,7 @@ export async function uploadMedia(file: File, onProgress?: (fraction: number) =>
     takenAt: file.lastModified || Date.now(),
     thumb: thumb !== null,
   });
-  await put(target.upload_url, file, contentType, onProgress);
-  if (thumb && target.thumb_upload_url) await put(target.thumb_upload_url, thumb, "image/jpeg");
+  await put(target.upload_url, file, contentType, opts);
+  if (thumb && target.thumb_upload_url) await put(target.thumb_upload_url, thumb, "image/jpeg", { signal: opts.signal });
   await mediaComplete(target.id);
 }

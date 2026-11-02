@@ -40,9 +40,11 @@ cargo run --release
 
 Файлы лежат в приватном бакете B2. Сервер хранит только индекс (таблица `media`) и выдаёт presigned URL на 1 час, байты через него не идут, ключи B2 не покидают сервер. Все запросы с `Authorization: Bearer <token>`.
 
-- `POST /api/media/init` `{kind: "photo"|"video", content_type, size, taken_at: ms, thumb: bool}` -> `{id, upload_url, thumb_upload_url}`. Клиент делает `PUT` файла на `upload_url` (и JPEG-превью на `thumb_upload_url`).
-- `POST /api/media/complete` `{id}` -> 204. После этого файл появляется в списке. 404 - чужой или неизвестный `id`.
-- `POST /api/media/list` `{before?: n, limit?: 1-100}` -> `{items: [{id, kind, content_type, size, taken_at, url, thumb_url}], next_before}`. Новые первыми; `next_before` передать в `before` для следующей страницы.
+- `POST /api/media/init` `{kind: "photo"|"video", content_type, size, taken_at: ms, thumb: bool}` -> `{id, upload_url, thumb_upload_url}`. Клиент делает `PUT` файла на `upload_url`. `thumb: true` и `thumb_upload_url` нужны только для видео (сервер не умеет их декодировать, превью-кадр делает клиент).
+- `POST /api/media/complete` `{id}` -> 204. После этого файл появляется в списке, а сервер в фоне делает превью. 404 - чужой или неизвестный `id`.
+- `POST /api/media/list` `{before?: {taken_at, n}, limit?: 1-100, day?: "YYYY-MM-DD", tz_offset_min?}` -> `{items: [{id, kind, content_type, size, taken_at, url, thumb_url}], next_before}`. Порядок по времени съёмки, новые первыми; `next_before` передать в `before` для следующей страницы. `day` ограничивает одним днём (альбомом), границы дня считаются по `tz_offset_min` (минуты к востоку от UTC).
+- `POST /api/media/albums` `{before?: "YYYY-MM-DD", limit?, tz_offset_min?}` -> `{albums: [{day, count, cover_thumb_url}], next_before}`. Один альбом на каждый день.
+- `GET /api/media/thumb/{id}?sig=...` - превью JPEG до 400 px без заголовка авторизации (подпись `sig` в URL, который отдаёт `list`). URL для файла всегда один и тот же, ответ с `Cache-Control: private, max-age=31536000, immutable`, поэтому веб-вью приложения хранит превью на устройстве и скачивает каждое один раз. Превью фото делает сервер (JPEG, PNG, WebP, GIF, с учётом EXIF-поворота; HEIC не поддерживается) и хранит в SQLite; у старых файлов оно создаётся при первом запросе. Одновременно генерируются не больше двух превью.
 - `POST /api/media/delete` `{id}` -> 204. Сначала удаляет объекты в B2 (при ошибке 502, запись остаётся), затем запись.
 
 Браузерный `PUT` из приложения требует CORS на бакете: origin `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, методы `PUT`, `GET`, `HEAD`, любые заголовки. Файлы, для которых `complete` не вызван (оборвалась загрузка), остаются в бакете без записи в списке; их убирает lifecycle-правило бакета.

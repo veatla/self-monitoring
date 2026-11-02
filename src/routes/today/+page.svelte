@@ -1,24 +1,16 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import TodayForm from "$lib/TodayForm.svelte";
+  import * as Card from "$lib/components/ui/card";
 </script>
 
-<main>
-  <h1>Сегодня</h1>
-  <TodayForm onfinished={() => goto("/calendar")} />
+<main class="flex flex-col items-center gap-3 px-4 py-4">
+  <Card.Root class="w-full max-w-lg">
+    <Card.Header>
+      <Card.Title class="text-base">Сегодня</Card.Title>
+    </Card.Header>
+    <Card.Content>
+      <TodayForm onfinished={() => goto("/calendar")} />
+    </Card.Content>
+  </Card.Root>
 </main>
-
-<style>
-  main {
-    padding: 1rem 16px 2rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-    align-items: center;
-  }
-  h1 {
-    margin: 0;
-    font-size: 1.5rem;
-    align-self: flex-start;
-  }
-</style>

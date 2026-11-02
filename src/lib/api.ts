@@ -89,12 +89,31 @@ export interface MediaItem {
   taken_at: number;
   /** Presigned URL of the original, valid for about an hour. */
   url: string;
-  thumb_url: string | null;
+  /** Small preview. The URL never changes, so the web view caches it. */
+  thumb_url: string;
+}
+
+/** Position in the list, passed back to get the next page. */
+export interface MediaCursor {
+  taken_at: number;
+  n: number;
 }
 
 export interface MediaPage {
   items: MediaItem[];
-  next_before: number | null;
+  next_before: MediaCursor | null;
+}
+
+export interface MediaAlbum {
+  /** Local day, YYYY-MM-DD. */
+  day: string;
+  count: number;
+  cover_thumb_url: string;
+}
+
+export interface MediaAlbums {
+  albums: MediaAlbum[];
+  next_before: string | null;
 }
 
 export interface MediaUpload {
@@ -102,6 +121,9 @@ export interface MediaUpload {
   upload_url: string;
   thumb_upload_url: string | null;
 }
+
+/** Minutes east of UTC, so the server knows where the user's day starts. */
+const tzOffsetMin = () => -new Date().getTimezoneOffset();
 
 export const mediaInit = (media: {
   kind: MediaKind;
@@ -111,5 +133,8 @@ export const mediaInit = (media: {
   thumb: boolean;
 }) => invoke<MediaUpload>("media_init", { media });
 export const mediaComplete = (id: string) => invoke<void>("media_complete", { id });
-export const mediaList = (before: number | null) => invoke<MediaPage>("media_list", { before });
+export const mediaList = (before: MediaCursor | null, day: string | null = null) =>
+  invoke<MediaPage>("media_list", { before, day, tzOffsetMin: tzOffsetMin() });
+export const mediaAlbums = (before: string | null) =>
+  invoke<MediaAlbums>("media_albums", { before, tzOffsetMin: tzOffsetMin() });
 export const mediaDelete = (id: string) => invoke<void>("media_delete", { id });

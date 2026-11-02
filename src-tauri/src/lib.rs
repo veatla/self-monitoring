@@ -88,6 +88,7 @@ pub fn run() {
             media::media_init,
             media::media_complete,
             media::media_list,
+            media::media_albums,
             media::media_delete,
             commands::finish_rest,
             commands::emergency_close,
@@ -135,6 +136,7 @@ pub fn run() {
             media::media_init,
             media::media_complete,
             media::media_list,
+            media::media_albums,
             media::media_delete,
         ])
         .run(tauri::generate_context!())
