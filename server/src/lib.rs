@@ -12,15 +12,25 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+mod media;
+pub mod s3;
+
 pub struct AppState {
     conn: Mutex<Connection>,
     allow_registration: bool,
+    /// Media storage; the gallery endpoints answer 503 while this is `None`.
+    s3: Option<s3::S3Config>,
 }
 
 pub type Shared = Arc<AppState>;
 
 impl AppState {
     pub fn new(conn: Connection, allow_registration: bool) -> rusqlite::Result<Shared> {
+        Self::with_storage(conn, allow_registration, None)
+    }
+
+    pub fn with_storage(conn: Connection, allow_registration: bool, s3: Option<s3::S3Config>) -> rusqlite::Result<Shared> {
+        conn.execute_batch(media::SCHEMA)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY,
@@ -53,7 +63,7 @@ impl AppState {
             CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
         )?;
-        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration }))
+        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3 }))
     }
 }
 
@@ -62,6 +72,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/register", post(register))
         .route("/api/login", post(login))
         .route("/api/sync", post(sync))
+        .route("/api/media/init", post(media::init))
+        .route("/api/media/complete", post(media::complete))
+        .route("/api/media/list", post(media::list))
+        .route("/api/media/delete", post(media::delete))
         .with_state(state)
 }
 
@@ -397,5 +411,81 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call(&app, "/api/sync", v["token"].as_str(), serde_json::json!({"cursor": 0, "days": [day("2026-01-01", "weird", 1)]})).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    fn media_app() -> Router {
+        let s3 = s3::S3Config::new("https://s3.us-west-004.backblazeb2.com", None, "bkt".into(), "kid".into(), "secret".into());
+        router(AppState::with_storage(Connection::open_in_memory().unwrap(), true, s3).unwrap())
+    }
+
+    #[tokio::test]
+    async fn media_is_unavailable_without_storage_and_requires_a_token() {
+        let app = app(true);
+        let (_, v) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let body = serde_json::json!({"kind": "photo", "content_type": "image/jpeg", "size": 10, "taken_at": 1});
+        let (s, _) = call(&app, "/api/media/init", v["token"].as_str(), body.clone()).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        let (s, _) = call(&media_app(), "/api/media/init", None, body).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn media_upload_list_and_isolation() {
+        let app = media_app();
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let (_, b) = call(&app, "/api/register", None, creds("bobby", "password2")).await;
+        let (a, b) = (a["token"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+
+        let init = serde_json::json!({"kind": "video", "content_type": "video/mp4", "size": 1000, "taken_at": 5, "thumb": true});
+        let (s, r) = call(&app, "/api/media/init", Some(&a), init).await;
+        assert_eq!(s, StatusCode::OK);
+        let id = r["id"].as_str().unwrap().to_string();
+        assert!(r["upload_url"].as_str().unwrap().starts_with("https://s3.us-west-004.backblazeb2.com/bkt/1/"));
+        assert!(r["thumb_upload_url"].as_str().unwrap().contains(".thumb.jpg?"));
+
+        // Not listed until the client confirms the upload.
+        let (_, l) = call(&app, "/api/media/list", Some(&a), serde_json::json!({})).await;
+        assert!(l["items"].as_array().unwrap().is_empty());
+
+        // Another user cannot confirm it.
+        let (s, _) = call(&app, "/api/media/complete", Some(&b), serde_json::json!({"id": id})).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = call(&app, "/api/media/complete", Some(&a), serde_json::json!({"id": id})).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+
+        let (_, l) = call(&app, "/api/media/list", Some(&a), serde_json::json!({})).await;
+        assert_eq!(l["items"][0]["id"], id.as_str());
+        assert_eq!(l["items"][0]["kind"], "video");
+        assert!(l["items"][0]["url"].as_str().unwrap().contains("X-Amz-Signature="));
+        let (_, l) = call(&app, "/api/media/list", Some(&b), serde_json::json!({})).await;
+        assert!(l["items"].as_array().unwrap().is_empty());
+        let (s, _) = call(&app, "/api/media/delete", Some(&b), serde_json::json!({"id": id})).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn media_init_validates_input_and_list_paginates() {
+        let app = media_app();
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let t = a["token"].as_str().unwrap().to_string();
+        for bad in [
+            serde_json::json!({"kind": "photo", "content_type": "video/mp4", "size": 10, "taken_at": 1}),
+            serde_json::json!({"kind": "doc", "content_type": "image/jpeg", "size": 10, "taken_at": 1}),
+            serde_json::json!({"kind": "photo", "content_type": "image/jpeg", "size": 0, "taken_at": 1}),
+        ] {
+            let (s, _) = call(&app, "/api/media/init", Some(&t), bad).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST);
+        }
+        for i in 0..3 {
+            let (_, r) = call(&app, "/api/media/init", Some(&t), serde_json::json!({"kind": "photo", "content_type": "image/jpeg", "size": 10, "taken_at": i})).await;
+            call(&app, "/api/media/complete", Some(&t), serde_json::json!({"id": r["id"]})).await;
+        }
+        let (_, p1) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"limit": 2})).await;
+        assert_eq!(p1["items"].as_array().unwrap().len(), 2);
+        assert_eq!(p1["items"][0]["taken_at"], 2);
+        let before = p1["next_before"].as_i64().unwrap();
+        let (_, p2) = call(&app, "/api/media/list", Some(&t), serde_json::json!({"limit": 2, "before": before})).await;
+        assert_eq!(p2["items"].as_array().unwrap().len(), 1);
+        assert!(p2["next_before"].is_null());
     }
 }

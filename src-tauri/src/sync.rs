@@ -38,7 +38,7 @@ struct TokenResponse {
 
 /// Server address without a trailing slash. A pasted endpoint such as
 /// `http://host/api/sync` is reduced to `http://host`.
-fn base_url(url: &str) -> String {
+pub(crate) fn base_url(url: &str) -> String {
     let mut base = url.trim().trim_end_matches('/');
     for suffix in ["/api/sync", "/api/login", "/api/register", "/api"] {
         if let Some(stripped) = base.strip_suffix(suffix) {
@@ -63,11 +63,14 @@ mod tests {
     }
 }
 
-fn describe(err: ureq::Error) -> String {
+pub(crate) fn describe(err: ureq::Error) -> String {
     match err {
         ureq::Error::Status(401, _) => "Неверный логин, пароль или токен".into(),
         ureq::Error::Status(409, _) => "Такой пользователь уже существует".into(),
         ureq::Error::Status(403, _) => "Регистрация на сервере отключена".into(),
+        ureq::Error::Status(404, _) => "Файл не найден на сервере".into(),
+        ureq::Error::Status(502, _) => "Хранилище медиа не удалило файл, попробуйте ещё раз".into(),
+        ureq::Error::Status(503, _) => "На сервере не настроено хранилище медиа (B2)".into(),
         ureq::Error::Status(code, _) => format!("Сервер ответил кодом {code}"),
         other => format!("Нет связи с сервером: {other}"),
     }

@@ -11,6 +11,7 @@ mod keyhook;
 mod overlay;
 #[cfg(desktop)]
 mod session;
+mod media;
 mod settings;
 #[cfg(desktop)]
 mod shortcuts;
@@ -84,6 +85,10 @@ pub fn run() {
             commands::sync_login,
             commands::sync_now,
             commands::sync_logout,
+            media::media_init,
+            media::media_complete,
+            media::media_list,
+            media::media_delete,
             commands::finish_rest,
             commands::emergency_close,
             commands::toggle_eyes_break,
@@ -127,6 +132,10 @@ pub fn run() {
             commands::sync_login,
             commands::sync_now,
             commands::sync_logout,
+            media::media_init,
+            media::media_complete,
+            media::media_list,
+            media::media_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

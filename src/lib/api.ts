@@ -77,3 +77,39 @@ export const emergencyClose = () => invoke<void>("emergency_close");
 export const addGame = (exe: string, kind: GameKind, pauseKey: string) =>
   invoke<void>("add_game", { exe, kind, pauseKey });
 export const ignoreExe = (exe: string) => invoke<void>("ignore_exe", { exe });
+
+export type MediaKind = "photo" | "video";
+
+export interface MediaItem {
+  id: string;
+  kind: MediaKind;
+  content_type: string;
+  size: number;
+  /** Capture time, ms since epoch. */
+  taken_at: number;
+  /** Presigned URL of the original, valid for about an hour. */
+  url: string;
+  thumb_url: string | null;
+}
+
+export interface MediaPage {
+  items: MediaItem[];
+  next_before: number | null;
+}
+
+export interface MediaUpload {
+  id: string;
+  upload_url: string;
+  thumb_upload_url: string | null;
+}
+
+export const mediaInit = (media: {
+  kind: MediaKind;
+  contentType: string;
+  size: number;
+  takenAt: number;
+  thumb: boolean;
+}) => invoke<MediaUpload>("media_init", { media });
+export const mediaComplete = (id: string) => invoke<void>("media_complete", { id });
+export const mediaList = (before: number | null) => invoke<MediaPage>("media_list", { before });
+export const mediaDelete = (id: string) => invoke<void>("media_delete", { id });

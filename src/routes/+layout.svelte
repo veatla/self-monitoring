@@ -9,7 +9,7 @@
 
   // Screens of the main window. Overlays and dialogs are separate windows and
   // never require a login, so the exercises screen still works offline.
-  const appRoutes = ["/calendar", "/settings", "/today"];
+  const appRoutes = ["/calendar", "/settings", "/today", "/media"];
   const isAppRoute = $derived(appRoutes.some((p) => page.url.pathname.startsWith(p)));
   const showNav = $derived(isAppRoute && auth.loggedIn);
 
@@ -26,6 +26,7 @@
       <a href="/today" class:active={page.url.pathname.startsWith("/today")}>Сегодня</a>
     {/if}
     <a href="/calendar" class:active={page.url.pathname.startsWith("/calendar")}>Календарь</a>
+    <a href="/media" class:active={page.url.pathname.startsWith("/media")}>Галерея</a>
     <a href="/settings" class:active={page.url.pathname.startsWith("/settings")}>Настройки</a>
   </nav>
 {/if}
