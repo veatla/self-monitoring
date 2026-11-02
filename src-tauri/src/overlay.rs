@@ -19,6 +19,9 @@ fn close_all_with_prefix(app: &AppHandle, prefix: &str) {
     }
 }
 
+/// Matches `--background` in `src/app.css`; stops WebView2 from flashing white.
+const BACKGROUND: tauri::window::Color = tauri::window::Color(9, 9, 11, 255);
+
 fn open_on_all_monitors(app: &AppHandle, prefix: &str, route: &str, lock: Lock) {
     close_all_with_prefix(app, prefix);
     let monitors = app.available_monitors().unwrap_or_default();
@@ -30,6 +33,7 @@ fn open_on_all_monitors(app: &AppHandle, prefix: &str, route: &str, lock: Lock) 
             .skip_taskbar(true)
             .resizable(false)
             .visible(false)
+            .background_color(BACKGROUND)
             .build();
         let Ok(window) = built else { continue };
         let pos = monitor.position();
@@ -98,6 +102,7 @@ pub fn show_pause_hint(app: &AppHandle, key: &str) {
         .focusable(false)
         .focused(false)
         .inner_size(460.0, 90.0)
+        .background_color(BACKGROUND)
         .build();
     if let Ok(window) = built {
         center_top(app, &window);
@@ -122,6 +127,7 @@ pub fn show_game_prompt(app: &AppHandle, exe: &str) {
         .resizable(false)
         .center()
         .inner_size(460.0, 340.0)
+        .background_color(BACKGROUND)
         .build();
 }
 

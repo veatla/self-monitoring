@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.graphics.Color
 import android.system.Os
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -36,6 +37,11 @@ class MainActivity : TauriActivity() {
     Notifications.ensureChannels(this)
     askForPermissionsOnce()
     Scheduler.scheduleAll(this)
+  }
+
+  /** Without this the web view is white until the page and its CSS have loaded. */
+  override fun onWebViewCreate(webView: WebView) {
+    webView.setBackgroundColor(Color.parseColor("#09090B"))
   }
 
   override fun onResume() {
