@@ -25,11 +25,25 @@
     { href: "/settings", label: "Настройки", icon: Settings },
   ]);
 
-  // The on-screen keyboard is open while a text field has focus. The bottom bar
-  // would ride up on top of it, so it is hidden meanwhile.
-  let typing = $state(false);
-  const TEXT_FIELD = "textarea, input:not([type=checkbox], [type=radio], [type=file], [type=button], [type=submit], [type=range])";
-  const isTextField = (t: EventTarget | null) => t instanceof Element && t.matches(TEXT_FIELD);
+  // The on-screen keyboard shrinks the window (MainActivity pads the content by the
+  // keyboard), and the bottom bar would ride up on top of it, so it is hidden then.
+  // Focus is not a reliable signal: "back" closes the keyboard but leaves the focus.
+  let nativeKeyboard = $state<boolean | null>(null);
+  let measured = $state(false);
+  // The Android shell reports the real keyboard state; the window size is the fallback.
+  const typing = $derived(nativeKeyboard ?? measured);
+  let fullHeight = 0;
+  let fullWidth = 0;
+  function measureKeyboard() {
+    const { innerHeight: h, innerWidth: w } = window;
+    // A new orientation (width change) starts a new baseline.
+    if (w !== fullWidth) {
+      fullWidth = w;
+      fullHeight = h;
+    }
+    fullHeight = Math.max(fullHeight, h);
+    measured = fullHeight - h > 150;
+  }
 
   onMount(() => {
     refreshAuth();
@@ -39,13 +53,17 @@
           if (!handleBack()) exit(0);
         })
       : null;
-    const onIn = (e: FocusEvent) => isTextField(e.target) && (typing = true);
-    const onOut = (e: FocusEvent) => isTextField(e.target) && (typing = false);
-    document.addEventListener("focusin", onIn);
-    document.addEventListener("focusout", onOut);
+    measureKeyboard();
+    const onKeyboard = () => {
+      const kb = (window as unknown as { __kb?: boolean }).__kb;
+      if (typeof kb === "boolean") nativeKeyboard = kb;
+    };
+    onKeyboard();
+    window.addEventListener("resize", measureKeyboard);
+    window.addEventListener("kbchange", onKeyboard);
     return () => {
-      document.removeEventListener("focusin", onIn);
-      document.removeEventListener("focusout", onOut);
+      window.removeEventListener("resize", measureKeyboard);
+      window.removeEventListener("kbchange", onKeyboard);
       backListener?.then((l) => l.unregister());
     };
   });

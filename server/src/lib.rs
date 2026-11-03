@@ -67,6 +67,14 @@ impl AppState {
                 seq INTEGER NOT NULL,
                 PRIMARY KEY (user_id, date)
             );
+            CREATE TABLE IF NOT EXISTS health (
+                user_id INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                data TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                PRIMARY KEY (user_id, date)
+            );
             CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
         )?;
@@ -178,6 +186,17 @@ struct StepsDoc {
     updated_at: i64,
 }
 
+/// Daily health metrics from the phone as a JSON object (see `HealthRecord` in the client).
+#[derive(Serialize, Deserialize, Clone)]
+struct HealthDoc {
+    date: String,
+    data: serde_json::Value,
+    updated_at: i64,
+}
+
+/// Upper bound for one day of metrics; a day with many workouts is a few KB.
+const MAX_HEALTH_BYTES: usize = 64 * 1024;
+
 #[derive(Deserialize)]
 struct SyncRequest {
     cursor: i64,
@@ -185,6 +204,8 @@ struct SyncRequest {
     days: Vec<DayDoc>,
     #[serde(default)]
     steps: Vec<StepsDoc>,
+    #[serde(default)]
+    health: Vec<HealthDoc>,
 }
 
 #[derive(Serialize)]
@@ -192,6 +213,7 @@ struct SyncResponse {
     cursor: i64,
     days: Vec<DayDoc>,
     steps: Vec<StepsDoc>,
+    health: Vec<HealthDoc>,
 }
 
 fn valid_date(d: &str) -> bool {
@@ -226,6 +248,9 @@ async fn sync(
 
     if req.days.iter().any(|d| !valid_date(&d.date) || !matches!(d.status.as_str(), "pending" | "done" | "skipped"))
         || req.steps.iter().any(|s| !valid_date(&s.date) || s.steps < 0)
+        || req.health.iter().any(|h| {
+            !valid_date(&h.date) || !h.data.is_object() || h.data.to_string().len() > MAX_HEALTH_BYTES
+        })
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -270,6 +295,23 @@ async fn sync(
         .map_err(internal)?;
         wrote = true;
     }
+    for h in &req.health {
+        let existing: Option<i64> = tx
+            .query_row("SELECT updated_at FROM health WHERE user_id = ?1 AND date = ?2", params![user, h.date], |r| r.get(0))
+            .optional()
+            .map_err(internal)?;
+        if existing.is_some_and(|e| e >= h.updated_at) {
+            continue;
+        }
+        let seq = next_seq(&tx).map_err(internal)?;
+        tx.execute(
+            "INSERT INTO health (user_id, date, data, updated_at, seq) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(user_id, date) DO UPDATE SET data = ?3, updated_at = ?4, seq = ?5",
+            params![user, h.date, h.data.to_string(), h.updated_at, seq],
+        )
+        .map_err(internal)?;
+        wrote = true;
+    }
 
     let mut cursor = req.cursor;
     let days: Vec<(i64, DayDoc)> = tx
@@ -304,16 +346,39 @@ async fn sync(
             .collect()
         })
         .map_err(internal)?;
+    let health: Vec<(i64, HealthDoc)> = tx
+        .prepare("SELECT seq, date, data, updated_at FROM health WHERE user_id = ?1 AND seq > ?2 ORDER BY seq")
+        .and_then(|mut st| {
+            st.query_map(params![user, req.cursor], |r| {
+                let data: String = r.get(2)?;
+                Ok((
+                    r.get(0)?,
+                    HealthDoc {
+                        date: r.get(1)?,
+                        data: serde_json::from_str(&data).unwrap_or(serde_json::Value::Null),
+                        updated_at: r.get(3)?,
+                    },
+                ))
+            })?
+            .collect()
+        })
+        .map_err(internal)?;
     tx.commit().map_err(internal)?;
     if wrote {
         st.hub.notify(user, hub::DAYS);
     }
 
-    cursor = days.iter().map(|(s, _)| *s).chain(steps.iter().map(|(s, _)| *s)).fold(cursor, i64::max);
+    cursor = days
+        .iter()
+        .map(|(s, _)| *s)
+        .chain(steps.iter().map(|(s, _)| *s))
+        .chain(health.iter().map(|(s, _)| *s))
+        .fold(cursor, i64::max);
     Ok(Json(SyncResponse {
         cursor,
         days: days.into_iter().map(|(_, d)| d).collect(),
         steps: steps.into_iter().map(|(_, s)| s).collect(),
+        health: health.into_iter().map(|(_, h)| h).collect(),
     }))
 }
 
@@ -376,6 +441,30 @@ mod tests {
     async fn sync_requires_token() {
         let (s, _) = call(&app(true), "/api/sync", None, serde_json::json!({"cursor": 0})).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn health_metrics_sync_newer_wins_and_non_objects_are_rejected() {
+        let app = app(true);
+        let (_, v) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let token = v["token"].as_str().unwrap().to_string();
+
+        let doc = |hr: i64, at: i64| serde_json::json!({"date": "2026-01-01", "data": {"hr_avg": hr}, "updated_at": at});
+        let (s, a) = call(&app, "/api/sync", Some(&token), serde_json::json!({"cursor": 0, "health": [doc(70, 10)]})).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(a["health"][0]["data"]["hr_avg"], 70);
+        let cursor = a["cursor"].as_i64().unwrap();
+
+        // An older document does not replace the stored one.
+        let (_, b) = call(&app, "/api/sync", Some(&token), serde_json::json!({"cursor": 0, "health": [doc(99, 5)]})).await;
+        assert_eq!(b["health"][0]["data"]["hr_avg"], 70);
+        // Nothing changed since the cursor, so nothing comes back.
+        let (_, c) = call(&app, "/api/sync", Some(&token), serde_json::json!({"cursor": cursor})).await;
+        assert_eq!(c["health"].as_array().unwrap().len(), 0);
+
+        let bad = serde_json::json!({"date": "2026-01-01", "data": [1], "updated_at": 20});
+        let (s, _) = call(&app, "/api/sync", Some(&token), serde_json::json!({"cursor": 0, "health": [bad]})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

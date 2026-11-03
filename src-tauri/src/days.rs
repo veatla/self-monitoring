@@ -20,6 +20,7 @@ pub fn build_record(date: &str, existing: Option<DayRecord>, settings: &Settings
         tasks: vec![],
         updated_at: 0,
         steps: None,
+        health: None,
     });
     // Past and completed days keep the tasks they were done with, so changing
     // the settings does not rewrite history.
@@ -142,6 +143,7 @@ mod tests {
             tasks: vec![DayTask { id: "squats".into(), title: "old".into(), count: 1, done: true, extra: false }],
             updated_at: 1,
             steps: None,
+            health: None,
         }
     }
 

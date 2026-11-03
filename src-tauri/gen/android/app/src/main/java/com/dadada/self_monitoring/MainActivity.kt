@@ -24,8 +24,11 @@ class MainActivity : TauriActivity() {
 
   private val requestSteps =
     registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
-      if (granted.containsAll(StepsReader.PERMISSIONS)) syncInBackground()
+      // Each metric is optional, so any granted permission is enough to start reading.
+      if (granted.isNotEmpty()) syncInBackground()
     }
+
+  private var webView: WebView? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The Rust side reads this to open the same database as the background code.
@@ -41,6 +44,7 @@ class MainActivity : TauriActivity() {
 
   /** Without this the web view is white until the page and its CSS have loaded. */
   override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
     webView.setBackgroundColor(Color.parseColor("#09090B"))
   }
 
@@ -70,6 +74,10 @@ class MainActivity : TauriActivity() {
           WindowInsetsCompat.Type.ime()
       )
       view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      // The page hides its bottom bar while the keyboard is up. Focus alone cannot tell:
+      // "back" closes the keyboard but leaves the focus in the field.
+      val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
+      webView?.evaluateJavascript("window.__kb=$keyboard;window.dispatchEvent(new Event('kbchange'))", null)
       WindowInsetsCompat.CONSUMED
     }
     // Dark background, so the status bar icons must be light.
@@ -80,15 +88,25 @@ class MainActivity : TauriActivity() {
   /** Steps from Health Connect first, then a normal sync so other devices see them. */
   private fun syncInBackground() {
     thread {
-      runBlocking { StepsReader.syncRecentSteps(this@MainActivity) }
+      runBlocking {
+        StepsReader.syncRecentSteps(this@MainActivity)
+        HealthReader.syncRecent(this@MainActivity)
+      }
       NativeBridge.runSync(NativeBridge.dataDir(this))
     }
   }
 
   private fun askForPermissionsOnce() {
     val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
-    if (prefs.getBoolean("asked", false)) return
-    prefs.edit().putBoolean("asked", true).apply()
+    if (prefs.getBoolean("asked", false)) {
+      // Updated installs already asked for steps; ask once more for the health metrics.
+      if (!prefs.getBoolean("asked_health", false)) {
+        prefs.edit().putBoolean("asked_health", true).apply()
+        if (StepsReader.isAvailable(this)) requestSteps.launch(StepsReader.PERMISSIONS + HealthReader.PERMISSIONS)
+      }
+      return
+    }
+    prefs.edit().putBoolean("asked", true).putBoolean("asked_health", true).apply()
 
     if (Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -96,7 +114,7 @@ class MainActivity : TauriActivity() {
       requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     if (StepsReader.isAvailable(this)) {
-      requestSteps.launch(StepsReader.PERMISSIONS)
+      requestSteps.launch(StepsReader.PERMISSIONS + HealthReader.PERMISSIONS)
     }
   }
 }

@@ -1,7 +1,7 @@
 //! Client side of the sync protocol (see `server/`). Whole-day documents are
 //! pushed when dirty and everything newer than `cursor` is pulled.
 
-use crate::db::{Db, DayRecord, StepsRecord};
+use crate::db::{Db, DayRecord, HealthRecord, StepsRecord};
 use crate::settings::Settings;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ struct SyncRequest<'a> {
     cursor: i64,
     days: &'a [DayRecord],
     steps: &'a [StepsRecord],
+    health: &'a [HealthRecord],
 }
 
 #[derive(Deserialize)]
@@ -23,6 +24,9 @@ struct SyncResponse {
     cursor: i64,
     days: Vec<DayRecord>,
     steps: Vec<StepsRecord>,
+    /// Absent in answers from servers that predate health metrics.
+    #[serde(default)]
+    health: Vec<HealthRecord>,
 }
 
 #[derive(Serialize)]
@@ -130,11 +134,12 @@ fn run_with_timeout(db: &Db, settings: &Settings, timeout: Duration) -> Result<b
 
     let dirty_days = db.dirty_days();
     let dirty_steps = db.dirty_steps();
+    let dirty_health = db.dirty_health();
     let cursor = db.get_meta(CURSOR_KEY).and_then(|v| v.parse().ok()).unwrap_or(0);
     let resp: SyncResponse = ureq::post(&format!("{url}/api/sync"))
         .timeout(timeout)
         .set("Authorization", &format!("Bearer {token}"))
-        .send_json(SyncRequest { cursor, days: &dirty_days, steps: &dirty_steps })
+        .send_json(SyncRequest { cursor, days: &dirty_days, steps: &dirty_steps, health: &dirty_health })
         .map_err(describe)?
         .into_json()
         .map_err(|e| e.to_string())?;
@@ -145,8 +150,14 @@ fn run_with_timeout(db: &Db, settings: &Settings, timeout: Duration) -> Result<b
     for s in &dirty_steps {
         db.mark_steps_clean(&s.date, s.updated_at);
     }
+    for h in &dirty_health {
+        db.mark_health_clean(&h.date, h.updated_at);
+    }
     for d in &resp.days {
         db.apply_remote_day(d);
+    }
+    for h in &resp.health {
+        db.apply_remote_health(h);
     }
     for s in &resp.steps {
         db.apply_remote_steps(s);

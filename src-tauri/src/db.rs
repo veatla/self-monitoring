@@ -29,12 +29,24 @@ pub struct DayRecord {
     /// Filled from the `steps` table, never written through `upsert_day`.
     #[serde(default)]
     pub steps: Option<i64>,
+    /// Filled from the `health` table (Health Connect metrics), never written through `upsert_day`.
+    #[serde(default)]
+    pub health: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StepsRecord {
     pub date: String,
     pub steps: i64,
+    pub updated_at: i64,
+}
+
+/// Daily health metrics as one JSON object (keys such as `hr_avg`, `spo2_avg`,
+/// `sleep_min`, `workouts`), so new metrics need no schema change.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HealthRecord {
+    pub date: String,
+    pub data: serde_json::Value,
     pub updated_at: i64,
 }
 
@@ -82,6 +94,12 @@ impl Db {
                 updated_at INTEGER NOT NULL,
                 dirty INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS health (
+                date TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                dirty INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -107,11 +125,12 @@ impl Db {
             tasks: serde_json::from_str(&tasks_json).unwrap_or_default(),
             updated_at: row.get(5)?,
             steps: row.get(6)?,
+            health: row.get::<_, Option<String>>(7)?.and_then(|s| serde_json::from_str(&s).ok()),
         })
     }
 
-    const DAY_SELECT: &'static str = "SELECT d.date, d.status, d.weight_kg, d.comment, d.tasks, d.updated_at, s.steps
-         FROM days d LEFT JOIN steps s ON s.date = d.date";
+    const DAY_SELECT: &'static str = "SELECT d.date, d.status, d.weight_kg, d.comment, d.tasks, d.updated_at, s.steps, h.data
+         FROM days d LEFT JOIN steps s ON s.date = d.date LEFT JOIN health h ON h.date = d.date";
 
     pub fn get_day(&self, date: &str) -> Option<DayRecord> {
         let conn = self.conn.lock().unwrap();
@@ -133,16 +152,19 @@ impl Db {
             .and_then(|mut st| st.query_map(params![from, to], Self::row_to_day)?.collect())
             .unwrap_or_default();
 
-        let orphans: Vec<(String, i64)> = conn
+        let orphans: Vec<(String, Option<i64>, Option<String>)> = conn
             .prepare(
-                "SELECT date, steps FROM steps WHERE date BETWEEN ?1 AND ?2
-                 AND date NOT IN (SELECT date FROM days)",
+                "SELECT u.date, s.steps, h.data
+                 FROM (SELECT date FROM steps UNION SELECT date FROM health) u
+                 LEFT JOIN steps s ON s.date = u.date
+                 LEFT JOIN health h ON h.date = u.date
+                 WHERE u.date BETWEEN ?1 AND ?2 AND u.date NOT IN (SELECT date FROM days)",
             )
             .and_then(|mut st| {
-                st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+                st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
             })
             .unwrap_or_default();
-        for (date, steps) in orphans {
+        for (date, steps, health) in orphans {
             days.push(DayRecord {
                 date,
                 status: "pending".into(),
@@ -150,7 +172,8 @@ impl Db {
                 comment: String::new(),
                 tasks: vec![],
                 updated_at: 0,
-                steps: Some(steps),
+                steps,
+                health: health.and_then(|s| serde_json::from_str(&s).ok()),
             });
         }
         days.sort_by(|a, b| a.date.cmp(&b.date));
@@ -232,7 +255,7 @@ impl Db {
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     /// Records a step count measured on this device and marks it for the next sync.
     /// Unchanged values are ignored so repeated reads do not cause sync traffic.
-    pub fn save_local_steps(&self, date: &str, steps: i64) {
+    pub fn save_local_steps(&self, date: &str, steps: i64) -> bool {
         let conn = self.conn.lock().unwrap();
         let current: Option<i64> = conn
             .query_row("SELECT steps FROM steps WHERE date = ?1", params![date], |r| r.get(0))
@@ -240,13 +263,14 @@ impl Db {
             .ok()
             .flatten();
         if current == Some(steps) {
-            return;
+            return false;
         }
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO steps (date, steps, updated_at, dirty) VALUES (?1, ?2, ?3, 1)
              ON CONFLICT(date) DO UPDATE SET steps = ?2, updated_at = ?3, dirty = 1",
             params![date, steps, now_ms()],
-        );
+        )
+        .is_ok()
     }
 
     pub fn dirty_steps(&self) -> Vec<StepsRecord> {
@@ -265,6 +289,65 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let _ = conn.execute(
             "UPDATE steps SET dirty = 0 WHERE date = ?1 AND updated_at = ?2",
+            params![date, updated_at],
+        );
+    }
+
+    pub fn apply_remote_health(&self, rec: &HealthRecord) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO health (date, data, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
+             ON CONFLICT(date) DO UPDATE SET data = ?2, updated_at = ?3, dirty = 0
+             WHERE excluded.updated_at > health.updated_at",
+            params![rec.date, rec.data.to_string(), rec.updated_at],
+        );
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Records metrics read on this device and marks them for the next sync.
+    /// Unchanged values are ignored so repeated reads do not cause sync traffic.
+    pub fn save_local_health(&self, date: &str, data: &serde_json::Value) -> bool {
+        let conn = self.conn.lock().unwrap();
+        let current: Option<String> = conn
+            .query_row("SELECT data FROM health WHERE date = ?1", params![date], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        let same = current
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some_and(|c| &c == data);
+        if same {
+            return false;
+        }
+        conn.execute(
+            "INSERT INTO health (date, data, updated_at, dirty) VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT(date) DO UPDATE SET data = ?2, updated_at = ?3, dirty = 1",
+            params![date, data.to_string(), now_ms()],
+        )
+        .is_ok()
+    }
+
+    pub fn dirty_health(&self) -> Vec<HealthRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.prepare("SELECT date, data, updated_at FROM health WHERE dirty = 1")
+            .and_then(|mut st| {
+                st.query_map([], |r| {
+                    let data: String = r.get(1)?;
+                    Ok(HealthRecord {
+                        date: r.get(0)?,
+                        data: serde_json::from_str(&data).unwrap_or(serde_json::Value::Null),
+                        updated_at: r.get(2)?,
+                    })
+                })?
+                .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn mark_health_clean(&self, date: &str, updated_at: i64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE health SET dirty = 0 WHERE date = ?1 AND updated_at = ?2",
             params![date, updated_at],
         );
     }
@@ -300,7 +383,45 @@ mod tests {
             tasks: vec![DayTask { id: "a".into(), title: "A".into(), count: 3, done: true, extra: false }],
             updated_at,
             steps: None,
+            health: None,
         }
+    }
+
+    #[test]
+    fn local_health_is_dirty_until_pushed_and_unchanged_values_are_ignored() {
+        let db = Db::open_in_memory().unwrap();
+        let a = serde_json::json!({"hr_avg": 70, "sleep_min": 420});
+        assert!(db.save_local_health("2026-01-01", &a));
+        let dirty = db.dirty_health();
+        assert_eq!(dirty.len(), 1);
+        assert_eq!(dirty[0].data["hr_avg"], 70);
+        db.mark_health_clean("2026-01-01", dirty[0].updated_at);
+        assert!(db.dirty_health().is_empty());
+        assert!(!db.save_local_health("2026-01-01", &serde_json::json!({"sleep_min": 420, "hr_avg": 70})));
+        assert!(db.dirty_health().is_empty());
+        assert!(db.save_local_health("2026-01-01", &serde_json::json!({"hr_avg": 72})));
+        assert_eq!(db.dirty_health()[0].data["hr_avg"], 72);
+    }
+
+    #[test]
+    fn range_includes_health_only_days_and_attaches_health_to_days() {
+        let db = Db::open_in_memory().unwrap();
+        db.upsert_day(&day("2026-01-02", "done", 10));
+        db.apply_remote_health(&HealthRecord {
+            date: "2026-01-02".into(),
+            data: serde_json::json!({"spo2_avg": 97.0}),
+            updated_at: 1,
+        });
+        db.apply_remote_health(&HealthRecord {
+            date: "2026-01-03".into(),
+            data: serde_json::json!({"hr_avg": 65}),
+            updated_at: 1,
+        });
+        let days = db.days_range("2026-01-01", "2026-01-31");
+        assert_eq!(days.len(), 2);
+        assert_eq!(days[0].health.as_ref().unwrap()["spo2_avg"], 97.0);
+        assert_eq!(days[1].status, "pending");
+        assert_eq!(days[1].health.as_ref().unwrap()["hr_avg"], 65);
     }
 
     #[test]

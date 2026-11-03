@@ -21,6 +21,12 @@ object NativeBridge {
 
   @JvmStatic external fun saveSteps(dir: String, date: String, steps: Long)
 
+  /** One day of Health Connect metrics as a JSON object (see HealthReader). */
+  @JvmStatic external fun saveHealth(dir: String, date: String, json: String)
+
+  /** Stores a small key/value (for example the steps status shown in the app). */
+  @JvmStatic external fun setMeta(dir: String, key: String, value: String)
+
   @JvmStatic external fun isDayOpen(dir: String): Boolean
 
   /** Text like "Приседания: 15, Отжимания: 10" for tasks not done yet. */

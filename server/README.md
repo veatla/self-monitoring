@@ -26,7 +26,7 @@ cargo run --release
 
 - `POST /api/register` `{username, password}` -> `{token}`. Логин 3-32 символа, пароль от 8. 409 - логин занят, 403 - регистрация закрыта.
 - `POST /api/login` `{username, password}` -> `{token}`. 401 - неверные данные.
-- `POST /api/sync` `{cursor, days: [Day], steps: [Steps]}` -> `{cursor, days, steps}`.
+- `POST /api/sync` `{cursor, days: [Day], steps: [Steps], health: [Health]}` -> `{cursor, days, steps, health}`.
   Сервер сохраняет присланные документы, если их `updated_at` новее сохранённых, и возвращает всё, что изменилось после `cursor`. Новый `cursor` клиент сохраняет для следующего запроса (первый раз 0).
 
 - `GET /api/ws` (WebSocket, заголовок `Authorization: Bearer <token>`) - уведомления об изменениях в реальном времени. Сервер шлёт текстовые сообщения `days` (кто-то записал дни или шаги через `/api/sync`), `media` (файл добавлен или удалён) и `all` (клиент отстал и пропустил сообщения); данные клиент забирает обычными запросами. Каждые 25 секунд сервер шлёт ping. За reverse proxy нужна передача заголовков `Upgrade`/`Connection` и таймаут чтения больше 25 секунд.
@@ -35,6 +35,7 @@ cargo run --release
 
 - `Day`: `{date: "YYYY-MM-DD", status: "pending"|"done"|"skipped", weight_kg: number|null, comment: string, tasks: [...], updated_at: ms}`
 - `Steps`: `{date: "YYYY-MM-DD", steps: number, updated_at: ms}`
+- `Health`: `{date: "YYYY-MM-DD", data: {...метрики дня...}, updated_at: ms}`, `data` - JSON-объект до 64 КБ (например `hr_avg`, `spo2_avg`, `sleep_min`, `workouts`)
 
 Мобильное приложение отправляет шаги тем же `/api/sync` в массиве `steps` (одна запись на дату, `updated_at` в миллисекундах).
 

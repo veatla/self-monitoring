@@ -8,6 +8,21 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong, jstring};
 use std::path::Path;
+use std::sync::OnceLock;
+use tauri::{AppHandle, Emitter};
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// Lets background code tell the open screen to reload (the phone has no other channel).
+pub fn set_app(app: AppHandle) {
+    let _ = APP.set(app);
+}
+
+fn notify_ui() {
+    if let Some(app) = APP.get() {
+        let _ = app.emit("synced", ());
+    }
+}
 
 fn open(dir: &str) -> Result<(Db, Settings), String> {
     let db = Db::open(&Path::new(dir).join("control-myself.db")).map_err(|e| e.to_string())?;
@@ -50,7 +65,46 @@ pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_saveSteps(
 ) {
     let (dir, date) = (read(&mut env, &dir), read(&mut env, &date));
     if let Ok((db, _)) = open(&dir) {
-        db.save_local_steps(&date, steps);
+        if db.save_local_steps(&date, steps) {
+            notify_ui();
+        }
+    }
+}
+
+/// Stores one day of Health Connect metrics; `json` must be a JSON object.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_saveHealth(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    date: JString,
+    json: JString,
+) {
+    let (dir, date, json) = (read(&mut env, &dir), read(&mut env, &date), read(&mut env, &json));
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(&json) else { return };
+    if !data.is_object() {
+        return;
+    }
+    if let Ok((db, _)) = open(&dir) {
+        if db.save_local_health(&date, &data) {
+            notify_ui();
+        }
+    }
+}
+
+/// Stores a short status line (for example why steps could not be read) for the UI.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_setMeta(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    key: JString,
+    value: JString,
+) {
+    let (dir, key, value) = (read(&mut env, &dir), read(&mut env, &key), read(&mut env, &value));
+    if let Ok((db, _)) = open(&dir) {
+        db.set_meta(&key, &value);
+        notify_ui();
     }
 }
 
@@ -96,7 +150,10 @@ pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_runSync(
 ) -> jstring {
     let dir = read(&mut env, &dir);
     let text = match open(&dir).and_then(|(db, settings)| crate::sync::run(&db, &settings)) {
-        Ok(true) => String::new(),
+        Ok(true) => {
+            notify_ui();
+            String::new()
+        }
         Ok(false) => "NOT_CONFIGURED".to_string(),
         Err(e) => e,
     };

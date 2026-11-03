@@ -51,6 +51,38 @@ export interface DayRecord {
   tasks: DayTask[];
   updated_at: number;
   steps: number | null;
+  health: Health | null;
+}
+
+export interface Workout {
+  /** Health Connect name such as "running", "walking". */
+  type: string;
+  title: string;
+  /** Epoch milliseconds. */
+  start: number;
+  end: number;
+}
+
+/** Health Connect metrics for one day; every field is optional. */
+export interface Health {
+  hr_avg?: number;
+  hr_min?: number;
+  hr_max?: number;
+  spo2_avg?: number;
+  bp_sys_avg?: number;
+  bp_dia_avg?: number;
+  weight_kg?: number;
+  sleep_min?: number;
+  sleep_deep_min?: number;
+  sleep_rem_min?: number;
+  sleep_light_min?: number;
+  sleep_awake_min?: number;
+  /** Wake-up time, HH:MM. */
+  sleep_end?: string;
+  calories_total?: number;
+  calories_active?: number;
+  active_min?: number;
+  workouts?: Workout[];
 }
 
 /** Local date as YYYY-MM-DD (matches the Rust side). */
@@ -68,6 +100,8 @@ export const snoozeReminder = (kind: ReminderKind, minutes: number | null) =>
   invoke<void>("snooze_reminder", { kind, minutes });
 export const getGameRunning = () => invoke<boolean>("get_game_running");
 export const previewRestScreen =() => invoke<void>("preview_rest");
+export const stepsStatus = () => invoke<string | null>("steps_status");
+export const healthStatus = () => invoke<string | null>("health_status");
 export const getToday =() => invoke<DayRecord>("get_today");
 export const setTaskDone = (id: string, done: boolean) =>
   invoke<DayRecord>("set_task_done", { id, done });

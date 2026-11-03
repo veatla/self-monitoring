@@ -79,6 +79,8 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::get_today,
+            commands::steps_status,
+            commands::health_status,
             commands::set_task_done,
             commands::add_extra_task,
             commands::remove_extra_task,
@@ -125,6 +127,8 @@ pub fn run() {
             let dir = data_dir(app)?;
             let db = db::Db::open(&dir.join("control-myself.db"))?;
             app.manage(state::AppState::new(dir.join("settings.json"), db));
+            #[cfg(target_os = "android")]
+            android_bridge::set_app(app.handle().clone());
             sync::start(app.handle().clone());
             Ok(())
         })
@@ -132,6 +136,8 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::get_today,
+            commands::steps_status,
+            commands::health_status,
             commands::set_task_done,
             commands::add_extra_task,
             commands::remove_extra_task,

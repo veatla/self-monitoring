@@ -22,6 +22,7 @@ class ReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     Notifications.ensureChannels(context)
 
     StepsReader.syncRecentSteps(context)
+    HealthReader.syncRecent(context)
     val error = NativeBridge.runSync(NativeBridge.dataDir(context))
 
     return when {
