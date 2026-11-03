@@ -27,8 +27,8 @@ fn show_if_open(app: &AppHandle) {
     if skip {
         return;
     }
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || crate::overlay::show_exercises(&handle));
+    // The watcher shows it as soon as no blocking game runs (see `scheduler.rs`).
+    app.state::<AppState>().reminders.lock().unwrap().request(crate::scheduler::Kind::Exercises);
 }
 
 #[cfg(windows)]

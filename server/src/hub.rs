@@ -32,7 +32,8 @@ impl Hub {
     pub fn notify(&self, user: i64, event: &'static str) {
         if let Some(tx) = self.channels.lock().unwrap().get(&user) {
             // Err only means nobody is listening.
-            let _ = tx.send(event);
+            let n = tx.send(event).unwrap_or(0);
+            eprintln!("ws: user {user} event {event} -> {n} connections");
         }
     }
 }
@@ -40,6 +41,7 @@ impl Hub {
 pub async fn ws(State(st): State<Shared>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Result<Response, StatusCode> {
     let user = user_from_token(&st.conn.lock().unwrap(), &headers)?;
     let rx = st.hub.subscribe(user);
+    eprintln!("ws: user {user} connected");
     Ok(upgrade.on_upgrade(move |socket| pump(socket, rx)))
 }
 

@@ -23,6 +23,7 @@ export interface Settings {
   eyes_break_enabled: boolean;
   break_interval_min: number;
   break_duration_sec: number;
+  game_grace_min: number;
   toggle_hotkey: string;
   emergency_hotkey: string;
   server_url: string;
@@ -57,7 +58,14 @@ export function dateKey(d: Date): string {
 
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
-export const getToday = () => invoke<DayRecord>("get_today");
+export type ReminderKind = "exercises" | "rest";
+
+/** `minutes` = remind in N minutes; `null` = remind after the running game is closed. */
+export const snoozeReminder = (kind: ReminderKind, minutes: number | null) =>
+  invoke<void>("snooze_reminder", { kind, minutes });
+export const getGameRunning = () => invoke<boolean>("get_game_running");
+export const previewRestScreen =() => invoke<void>("preview_rest");
+export const getToday =() => invoke<DayRecord>("get_today");
 export const setTaskDone = (id: string, done: boolean) =>
   invoke<DayRecord>("set_task_done", { id, done });
 export const completeDay = (weightKg: number | null, comment: string) =>
@@ -69,8 +77,8 @@ export const saveDayNotes = (date: string, weightKg: number | null, comment: str
   invoke<DayRecord>("save_day_notes", { date, weightKg, comment });
 export const setDayStatus = (date: string, status: DayStatus) =>
   invoke<DayRecord>("set_day_status", { date, status });
-export const syncLogin = (serverUrl: string, username: string, password: string, register: boolean) =>
-  invoke<void>("sync_login", { serverUrl, username, password, register });
+export const syncLogin = (username: string, password: string, register: boolean) =>
+  invoke<void>("sync_login", { username, password, register });
 export const syncNow = () => invoke<void>("sync_now");
 export const syncLogout = () => invoke<void>("sync_logout");
 export const finishRest = () => invoke<void>("finish_rest");

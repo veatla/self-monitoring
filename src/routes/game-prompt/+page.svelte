@@ -27,10 +27,10 @@
     <Input id="pause-key" class="w-24" bind:value={pauseKey} />
   </div>
   <Button size="lg" class="h-auto py-2 whitespace-normal" onclick={() => choose("focus")}>
-    Да, требует концентрации (отдых для глаз включён)
+    Да, требует концентрации (тренировка и отдых покажутся после игры)
   </Button>
   <Button size="lg" variant="secondary" class="h-auto py-2 whitespace-normal" onclick={() => choose("casual")}>
-    Да, но без постоянного внимания (отдых выключен)
+    Да, но без постоянного внимания (отдых показывается как обычно)
   </Button>
   <Button size="lg" variant="ghost" onclick={notGame}>Это не игра</Button>
 </main>

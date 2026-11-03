@@ -12,6 +12,7 @@
   import { isAndroid } from "$lib/platform";
   import {
     getSettings,
+    previewRestScreen,
     saveSettings,
     syncLogout,
     syncNow,
@@ -59,6 +60,28 @@
 
   function removeGame(exe: string) {
     if (settings) settings.games = settings.games.filter((g: Game) => g.exe !== exe);
+  }
+
+  let newGameExe = $state("");
+  let gameError = $state("");
+
+  /** Adds a game by executable name, e.g. `dota2` or `dota2.exe`. */
+  function addGameManually() {
+    if (!settings) return;
+    let exe = newGameExe.trim();
+    if (!exe) return;
+    if (!/\.[A-Za-z0-9]+$/.test(exe)) exe += ".exe";
+    if (settings.games.some((g) => g.exe.toLowerCase() === exe.toLowerCase())) {
+      gameError = `${exe} уже в списке`;
+      return;
+    }
+    settings.games.push({ exe, kind: "focus", pause_key: "Esc" });
+    newGameExe = "";
+    gameError = "";
+  }
+
+  async function previewRest() {
+    await previewRestScreen();
   }
 
   async function save() {
@@ -146,6 +169,19 @@
             {@render field("duration", "Длительность, секунд")}
             <Input id="duration" class="w-24" type="number" min="5" bind:value={settings.break_duration_sec} />
           </div>
+          <div class="flex items-center gap-3">
+            {@render field("grace", "Пауза после закрытия игры, минут")}
+            <Input id="grace" class="w-24" type="number" min="0" bind:value={settings.game_grace_min} />
+          </div>
+          <p class="text-muted-foreground text-xs">
+            Таймер идёт всегда. Пока запущена игра «Требует концентрации» (или любое fullscreen-приложение),
+            тренировка и отдых не показываются, а появляются через эту паузу после её закрытия. Если игру
+            перезапустить раньше, отсчёт начнётся заново.
+          </p>
+          <div class="flex items-center gap-3">
+            <Button variant="secondary" onclick={previewRest}>Показать экран отдыха сейчас</Button>
+            <span class="text-muted-foreground text-xs">Проверка: закроется сам после таймера</span>
+          </div>
         </Card.Content>
       </Card.Root>
 
@@ -156,15 +192,32 @@
             <div class="flex flex-wrap items-center gap-2">
               <code class="bg-muted rounded px-1.5 py-0.5 text-xs">{game.exe}</code>
               <NativeSelect.Root bind:value={game.kind}>
-                <NativeSelect.Option value="focus">Требует концентрации</NativeSelect.Option>
-                <NativeSelect.Option value="casual">Без постоянного внимания</NativeSelect.Option>
+                <NativeSelect.Option value="focus">Требует концентрации (всё после игры)</NativeSelect.Option>
+                <NativeSelect.Option value="casual">Без постоянного внимания (отдых как обычно)</NativeSelect.Option>
               </NativeSelect.Root>
               <Label class="gap-2">Пауза <Input class="w-20" bind:value={game.pause_key} /></Label>
               <Button variant="ghost" size="icon" onclick={() => removeGame(game.exe)} aria-label="Удалить"><Trash /></Button>
             </div>
           {:else}
-            <p class="text-muted-foreground text-xs">Пока пусто. Игры добавятся после закрытия fullscreen-приложения.</p>
+            <p class="text-muted-foreground text-xs">
+              Пока пусто. Отдых для глаз работает только для игр из этого списка: добавьте игру здесь или
+              закройте fullscreen-приложение, и приложение спросит про него.
+            </p>
           {/each}
+          <div class="flex flex-wrap items-center gap-2">
+            <Input
+              class="w-48"
+              bind:value={newGameExe}
+              placeholder="dota2.exe"
+              aria-label="Имя exe-файла игры"
+              onkeydown={(e) => e.key === "Enter" && addGameManually()}
+            />
+            <Button variant="secondary" onclick={addGameManually}><Plus /> Добавить игру</Button>
+            {#if gameError}<span class="text-destructive text-xs">{gameError}</span>{/if}
+          </div>
+          <p class="text-muted-foreground text-xs">
+            Имя файла видно в диспетчере задач (вкладка «Подробности»). После добавления нажмите «Сохранить».
+          </p>
         </Card.Content>
       </Card.Root>
 

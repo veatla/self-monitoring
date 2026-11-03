@@ -10,6 +10,8 @@ mod keyhook;
 #[cfg(desktop)]
 mod overlay;
 #[cfg(desktop)]
+mod scheduler;
+#[cfg(desktop)]
 mod session;
 mod media;
 mod realtime;
@@ -93,6 +95,9 @@ pub fn run() {
             media::media_delete,
             commands::finish_rest,
             commands::emergency_close,
+            commands::preview_rest,
+            commands::snooze_reminder,
+            commands::get_game_running,
             commands::toggle_eyes_break,
             commands::add_game,
             commands::ignore_exe,

@@ -79,12 +79,11 @@ pub(crate) fn describe(err: ureq::Error) -> String {
 /// Logs in or registers, stores the token in settings and starts a first sync.
 pub fn authenticate(
     app: &AppHandle,
-    server_url: &str,
     username: &str,
     password: &str,
     register: bool,
 ) -> Result<(), String> {
-    let base = base_url(server_url);
+    let base = base_url(crate::settings::SERVER_URL);
     if base.is_empty() || username.trim().is_empty() || password.is_empty() {
         return Err("Заполните адрес сервера, логин и пароль".into());
     }
@@ -170,6 +169,7 @@ pub fn run_once(app: &AppHandle) -> Result<(), String> {
 /// Sync right before deciding whether to cover the screen, so a day finished on
 /// another device is known. Waits for a round already in progress and gives up
 /// after a few seconds when the server is unreachable (the local state is used).
+#[cfg_attr(not(desktop), allow(dead_code))]
 pub fn refresh_before_show(app: &AppHandle) {
     const BUDGET: Duration = Duration::from_secs(6);
     let state = app.state::<AppState>();

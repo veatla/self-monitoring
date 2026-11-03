@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 #[cfg(desktop)]
+use crate::scheduler::Reminders;
+#[cfg(desktop)]
 use tauri::menu::CheckMenuItem;
 #[cfg(desktop)]
 use tauri::{AppHandle, Manager, Wry};
@@ -20,6 +22,12 @@ pub struct AppState {
     pub rest_active: AtomicBool,
     #[cfg(desktop)]
     pub tray_toggle: Mutex<Option<CheckMenuItem<Wry>>>,
+    /// Exercises and rest waiting to be shown (see `scheduler.rs`).
+    #[cfg(desktop)]
+    pub reminders: Mutex<Reminders>,
+    /// A listed game or fullscreen app is running right now.
+    #[cfg(desktop)]
+    pub game_running: AtomicBool,
     /// Held during a sync run so runs never overlap.
     pub sync_lock: Mutex<()>,
 }
@@ -34,6 +42,10 @@ impl AppState {
             rest_active: AtomicBool::new(false),
             #[cfg(desktop)]
             tray_toggle: Mutex::new(None),
+            #[cfg(desktop)]
+            reminders: Mutex::new(Reminders::default()),
+            #[cfg(desktop)]
+            game_running: AtomicBool::new(false),
             sync_lock: Mutex::new(()),
         }
     }

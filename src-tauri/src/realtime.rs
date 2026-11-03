@@ -77,6 +77,7 @@ fn session(app: &AppHandle, url: &str, token: &str, delay: &mut Duration) -> Res
     .map_err(|e| e.to_string())?;
 
     *delay = RETRY_MIN;
+    eprintln!("realtime: connected to {}", ws_url(url));
     // Catch up with whatever changed while the link was down (or the PC slept).
     if let Err(e) = run_once(app) {
         eprintln!("sync failed: {e}");
@@ -87,6 +88,7 @@ fn session(app: &AppHandle, url: &str, token: &str, delay: &mut Duration) -> Res
         match socket.read() {
             Ok(Message::Text(text)) => {
                 last_seen = Instant::now();
+                eprintln!("realtime: event {}", text.as_str());
                 notify(app, text.as_str());
             }
             Ok(Message::Close(_)) => return Ok(()),

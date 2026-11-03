@@ -1,3 +1,6 @@
+/// The only sync server the app talks to.
+pub const SERVER_URL: &str = "https://vod.gand.one";
+
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -11,9 +14,10 @@ pub struct Task {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GameKind {
-    /// Requires constant attention (Dota, Deadlock): eye breaks are on.
+    /// Requires constant attention (Dota, Deadlock): the exercises and the rest are
+    /// never shown during the game, only after it has been closed for a while.
     Focus,
-    /// Does not need constant attention (Minecraft): eye breaks are off.
+    /// Does not need constant attention (Minecraft): the rest appears as usual.
     Casual,
 }
 
@@ -39,6 +43,8 @@ pub struct Settings {
     pub eyes_break_enabled: bool,
     pub break_interval_min: u32,
     pub break_duration_sec: u32,
+    /// Minutes to wait after a Focus game is closed before the exercises or rest are shown.
+    pub game_grace_min: u32,
     pub toggle_hotkey: String,
     pub emergency_hotkey: String,
     pub server_url: String,
@@ -69,9 +75,10 @@ impl Default for Settings {
             eyes_break_enabled: true,
             break_interval_min: 20,
             break_duration_sec: 20,
+            game_grace_min: 5,
             toggle_hotkey: "Ctrl+Alt+E".into(),
             emergency_hotkey: "Ctrl+Alt+Shift+Q".into(),
-            server_url: String::new(),
+            server_url: SERVER_URL.into(),
             sync_username: String::new(),
             sync_token: String::new(),
             reminder_times: vec!["10:00".into(), "18:00".into()],
@@ -83,10 +90,13 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(path: &PathBuf) -> Self {
-        std::fs::read_to_string(path)
+        let mut s: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // The address is not configurable: drop whatever an older version saved.
+        s.server_url = SERVER_URL.into();
+        s
     }
 
     pub fn save(&self, path: &PathBuf) {
@@ -98,10 +108,12 @@ impl Settings {
         }
     }
 
+    #[cfg_attr(not(desktop), allow(dead_code))]
     pub fn find_game(&self, exe: &str) -> Option<&Game> {
         self.games.iter().find(|g| g.exe.eq_ignore_ascii_case(exe))
     }
 
+    #[cfg_attr(not(desktop), allow(dead_code))]
     pub fn is_user_excluded(&self, user: &str) -> bool {
         self.excluded_users.iter().any(|u| u.eq_ignore_ascii_case(user))
     }

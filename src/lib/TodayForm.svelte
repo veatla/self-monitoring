@@ -9,7 +9,14 @@
   import { cn } from "$lib/utils";
   import { completeDay, getToday, setTaskDone, skipDay, type DayRecord, type DayTask } from "$lib/api";
 
-  let { onfinished, large = false }: { onfinished?: () => void; large?: boolean } = $props();
+  import Snooze from "$lib/Snooze.svelte";
+
+  // `snoozable` is set for the full-screen overlay on the desktop only.
+  let {
+    onfinished,
+    large = false,
+    snoozable = false,
+  }: { onfinished?: () => void; large?: boolean; snoozable?: boolean } = $props();
 
   let day = $state<DayRecord | null>(null);
   let tasks = $state<DayTask[]>([]);
@@ -113,4 +120,5 @@
     <Button size="lg" variant="secondary" onclick={() => submit(skipDay)} disabled={busy}>Пропустить на этот раз</Button>
   </div>
   <p class="text-muted-foreground text-xs">Если пропустить и ничего не сделать, день будет отмечен как пропущенный.</p>
+  {#if snoozable}<Snooze kind="exercises" />{/if}
 </div>

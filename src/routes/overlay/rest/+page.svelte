@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { finishRest, getSettings } from "$lib/api";
+  import Snooze from "$lib/Snooze.svelte";
 
   let left = $state(20);
 
@@ -24,4 +25,5 @@
   <h1 class="text-5xl font-bold">Отдых для глаз</h1>
   <p class="text-muted-foreground mt-3 text-2xl">Посмотри вдаль</p>
   <div class="text-[10rem] leading-none font-bold tabular-nums">{Math.max(left, 0)}</div>
+  <div class="mt-6"><Snooze kind="rest" /></div>
 </main>

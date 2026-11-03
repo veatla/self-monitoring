@@ -131,12 +131,11 @@ pub fn set_day_status(
 #[tauri::command]
 pub async fn sync_login(
     app: AppHandle,
-    server_url: String,
     username: String,
     password: String,
     register: bool,
 ) -> Result<(), String> {
-    crate::sync::authenticate(&app, &server_url, &username, &password, register)
+    crate::sync::authenticate(&app, &username, &password, register)
 }
 
 #[tauri::command]
@@ -158,6 +157,43 @@ mod desktop {
     #[tauri::command]
     pub fn finish_rest(app: AppHandle) {
         crate::overlay::finish_rest(&app);
+    }
+
+    /// "Напомнить через N минут" (`minutes`) or "Напомнить потом" (`None`: after the
+    /// game is closed). Closes the overlay of that kind and shows it again later.
+    #[tauri::command]
+    pub fn snooze_reminder(
+        app: AppHandle,
+        state: State<AppState>,
+        kind: String,
+        minutes: Option<u32>,
+    ) -> Result<(), String> {
+        use crate::scheduler::Kind;
+        if minutes.is_some_and(|m| !(1..=180).contains(&m)) {
+            return Err("Время напоминания должно быть от 1 до 180 минут".into());
+        }
+        let kind = match kind.as_str() {
+            "exercises" => Kind::Exercises,
+            "rest" => Kind::Rest,
+            _ => return Err("Неизвестный тип напоминания".into()),
+        };
+        state.reminders.lock().unwrap().snooze(kind, minutes, crate::db::now_ms());
+        match kind {
+            Kind::Exercises => crate::overlay::finish_exercises(&app),
+            Kind::Rest => crate::overlay::finish_rest(&app),
+        }
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn get_game_running(state: State<AppState>) -> bool {
+        state.game_running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Shows the eye rest screen right away so the user can check that it works.
+    #[tauri::command]
+    pub fn preview_rest(app: AppHandle) {
+        crate::overlay::show_rest(&app);
     }
 
     #[tauri::command]
