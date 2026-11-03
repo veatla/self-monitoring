@@ -22,7 +22,7 @@ control-myself: десктопное приложение (Windows), котор�
 - `src-tauri/src/settings.rs` - модель настроек, хранение в `settings.json` (app config dir).
 - `state.rs` - `AppState`, `toggle_eyes_break`.
 - `overlay.rs` - окна-перекрытия на каждый монитор, подсказка паузы, диалог игры.
-- `session.rs` - события входа/разблокировки Windows (WTS).
+- `session.rs` - события входа/разблокировки Windows (WTS). Перед показом оверлея (и при старте приложения) делается синхронизация `sync::refresh_before_show` (до 6 с, офлайн - по локальным данным), чтобы день, завершённый на телефоне, не показывал упражнения.
 - `game_watch.rs` - опрос foreground-окна раз в 2 с, детект fullscreen и игр, таймер отдыха.
 - `keyhook.rs` - `WH_KEYBOARD_LL`, только наблюдает за клавишей паузы игры.
 - `tray.rs`, `shortcuts.rs` - трей и глобальные хоткеи.

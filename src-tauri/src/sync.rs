@@ -119,6 +119,10 @@ pub fn logout(app: &AppHandle) {
 /// sync is not configured. Returns `Ok(false)` in that case and `Ok(true)` after
 /// a successful round.
 pub fn run(db: &Db, settings: &Settings) -> Result<bool, String> {
+    run_with_timeout(db, settings, Duration::from_secs(30))
+}
+
+fn run_with_timeout(db: &Db, settings: &Settings, timeout: Duration) -> Result<bool, String> {
     let url = base_url(&settings.server_url);
     let token = settings.sync_token.clone();
     if url.is_empty() || token.is_empty() {
@@ -129,7 +133,7 @@ pub fn run(db: &Db, settings: &Settings) -> Result<bool, String> {
     let dirty_steps = db.dirty_steps();
     let cursor = db.get_meta(CURSOR_KEY).and_then(|v| v.parse().ok()).unwrap_or(0);
     let resp: SyncResponse = ureq::post(&format!("{url}/api/sync"))
-        .timeout(Duration::from_secs(30))
+        .timeout(timeout)
         .set("Authorization", &format!("Bearer {token}"))
         .send_json(SyncRequest { cursor, days: &dirty_days, steps: &dirty_steps })
         .map_err(describe)?
@@ -161,6 +165,33 @@ pub fn run_once(app: &AppHandle) -> Result<(), String> {
         let _ = app.emit("synced", ());
     }
     Ok(())
+}
+
+/// Sync right before deciding whether to cover the screen, so a day finished on
+/// another device is known. Waits for a round already in progress and gives up
+/// after a few seconds when the server is unreachable (the local state is used).
+pub fn refresh_before_show(app: &AppHandle) {
+    const BUDGET: Duration = Duration::from_secs(6);
+    let state = app.state::<AppState>();
+    let started = std::time::Instant::now();
+    let _guard = loop {
+        if let Ok(g) = state.sync_lock.try_lock() {
+            break g;
+        }
+        if started.elapsed() > BUDGET {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let settings = state.settings.lock().unwrap().clone();
+    let left = BUDGET.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+    match run_with_timeout(&state.db, &settings, left) {
+        Ok(true) => {
+            let _ = app.emit("synced", ());
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("sync before show failed: {e}"),
+    }
 }
 
 /// Fire-and-forget sync after a local change.

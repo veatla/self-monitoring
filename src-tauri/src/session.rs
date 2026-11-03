@@ -8,7 +8,17 @@ fn current_user() -> String {
     std::env::var("USERNAME").unwrap_or_default()
 }
 
+/// Runs on its own thread: it syncs first (the day may already be done on the
+/// phone) and only then decides whether to show the overlay.
 pub fn trigger_exercises(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        crate::sync::refresh_before_show(&app);
+        show_if_open(&app);
+    });
+}
+
+fn show_if_open(app: &AppHandle) {
     let skip = {
         let state = app.state::<AppState>();
         let s: std::sync::MutexGuard<Settings> = state.settings.lock().unwrap();
