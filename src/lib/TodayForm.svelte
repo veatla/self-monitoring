@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { Plus, X } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
   import { Checkbox } from "$lib/components/ui/checkbox";
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Textarea } from "$lib/components/ui/textarea";
   import { cn } from "$lib/utils";
-  import { completeDay, getToday, setTaskDone, skipDay, type DayRecord, type DayTask } from "$lib/api";
+  import { addExtraTask, completeDay, getToday, removeExtraTask, setTaskDone, skipDay, type DayRecord, type DayTask } from "$lib/api";
 
   import Snooze from "$lib/Snooze.svelte";
 
@@ -39,10 +40,14 @@
     // The phone can change today's state from a notification button while hidden.
     const onVisible = () => document.visibilityState === "visible" && !busy && load();
     document.addEventListener("visibilitychange", onVisible);
-    // Another device changed today's state: refresh the tasks but keep what is being typed.
+    // Another device changed today's state: refresh it but keep what is being typed.
     const unlisten = listen("synced", async () => {
       if (busy) return;
+      const old = day;
       const fresh = await getToday();
+      // Inputs follow the new values only if they were not edited here.
+      if (weight === (old?.weight_kg?.toString() ?? "")) weight = fresh.weight_kg?.toString() ?? "";
+      if (comment === (old?.comment ?? "")) comment = fresh.comment;
       day = fresh;
       tasks = fresh.tasks;
     });
@@ -68,6 +73,24 @@
     tasks = updated.tasks;
   }
 
+  let extraTitle = $state("");
+  let extraCount = $state("10");
+
+  async function addExtra() {
+    error = "";
+    try {
+      const updated = await addExtraTask(extraTitle, Number(extraCount));
+      tasks = updated.tasks;
+      extraTitle = "";
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function removeExtra(task: DayTask) {
+    tasks = (await removeExtraTask(task.id)).tasks;
+  }
+
   async function submit(action: typeof completeDay) {
     const w = parseWeight();
     if (w === undefined) return;
@@ -89,7 +112,7 @@
   </p>
   <ul class="flex flex-col gap-3">
     {#each tasks as task (task.id)}
-      <li>
+      <li class="flex items-center gap-2">
         <Label class={cn("cursor-pointer gap-3", large ? "text-3xl" : "text-lg")}>
           <Checkbox
             class={large ? "size-8 [&_svg]:size-6" : "size-6 [&_svg]:size-5"}
@@ -98,9 +121,23 @@
           />
           <span class={cn(task.done && "text-muted-foreground line-through")}>{task.title}: {task.count}</span>
         </Label>
+        {#if task.extra}
+          <Button variant="ghost" size="icon" onclick={() => removeExtra(task)} aria-label="Убрать упражнение"><X /></Button>
+        {/if}
       </li>
     {/each}
   </ul>
+  <form
+    class="flex items-center gap-2"
+    onsubmit={(e) => {
+      e.preventDefault();
+      addExtra();
+    }}
+  >
+    <Input class="flex-1" bind:value={extraTitle} placeholder="Ещё упражнение на сегодня" aria-label="Название упражнения" />
+    <Input class="w-20" type="number" min="1" bind:value={extraCount} aria-label="Количество" />
+    <Button type="submit" variant="secondary" size="icon" aria-label="Добавить"><Plus /></Button>
+  </form>
 
   <div class="flex flex-col gap-3">
     <div class="flex flex-col gap-1.5">

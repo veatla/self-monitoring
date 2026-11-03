@@ -56,6 +56,8 @@ pub struct Settings {
     pub report_time: String,
     /// Phone: reminder sound - "notification" (default), "ringtone", "alarm" or "silent".
     pub reminder_sound: String,
+    /// Daily steps goal shown in the calendar.
+    pub steps_goal: u32,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             reminder_times: vec!["10:00".into(), "18:00".into()],
             report_time: "22:00".into(),
             reminder_sound: "notification".into(),
+            steps_goal: 10000,
         }
     }
 }

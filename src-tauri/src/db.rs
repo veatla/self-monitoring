@@ -12,6 +12,9 @@ pub struct DayTask {
     pub title: String,
     pub count: u32,
     pub done: bool,
+    /// Added for this day only; not part of the exercises in settings.
+    #[serde(default)]
+    pub extra: bool,
 }
 
 /// `status` is `pending`, `done` or `skipped`.
@@ -294,7 +297,7 @@ mod tests {
             status: status.into(),
             weight_kg: Some(80.5),
             comment: "c".into(),
-            tasks: vec![DayTask { id: "a".into(), title: "A".into(), count: 3, done: true }],
+            tasks: vec![DayTask { id: "a".into(), title: "A".into(), count: 3, done: true, extra: false }],
             updated_at,
             steps: None,
         }

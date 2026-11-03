@@ -58,6 +58,20 @@ pub fn set_task_done(state: State<AppState>, id: String, done: bool) -> DayRecor
 }
 
 #[tauri::command]
+pub fn add_extra_task(app: AppHandle, state: State<AppState>, title: String, count: u32) -> Result<DayRecord, String> {
+    let record = days::add_extra_task(&state.db, &settings_of(&state), &title, count)?;
+    crate::sync::spawn(&app);
+    Ok(record)
+}
+
+#[tauri::command]
+pub fn remove_extra_task(app: AppHandle, state: State<AppState>, id: String) -> DayRecord {
+    let record = days::remove_extra_task(&state.db, &settings_of(&state), &id);
+    crate::sync::spawn(&app);
+    record
+}
+
+#[tauri::command]
 pub fn complete_day(
     app: AppHandle,
     state: State<AppState>,

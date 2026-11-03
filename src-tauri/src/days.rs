@@ -27,16 +27,20 @@ pub fn build_record(date: &str, existing: Option<DayRecord>, settings: &Settings
     if !follows_settings {
         return record;
     }
-    record.tasks = settings
+    let mut tasks: Vec<DayTask> = settings
         .tasks
         .iter()
         .map(|t| DayTask {
             id: t.id.clone(),
             title: t.title.clone(),
             count: t.count,
-            done: record.tasks.iter().any(|d| d.id == t.id && d.done),
+            done: record.tasks.iter().any(|d| d.id == t.id && !d.extra && d.done),
+            extra: false,
         })
         .collect();
+    // Exercises added for this day only survive the realignment.
+    tasks.extend(record.tasks.iter().filter(|t| t.extra).cloned());
+    record.tasks = tasks;
     record
 }
 
@@ -61,6 +65,32 @@ pub fn set_task_done(db: &Db, settings: &Settings, id: &str, done: bool) -> DayR
     for t in record.tasks.iter_mut().filter(|t| t.id == id) {
         t.done = done;
     }
+    save(db, record)
+}
+
+/// Adds an exercise to today only (for example abs on top of the usual set).
+pub fn add_extra_task(db: &Db, settings: &Settings, title: &str, count: u32) -> Result<DayRecord, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("Введите название упражнения".into());
+    }
+    if count == 0 {
+        return Err("Количество должно быть больше нуля".into());
+    }
+    let mut record = today_record(db, settings);
+    record.tasks.push(DayTask {
+        id: format!("extra-{}", now_ms()),
+        title: title.to_string(),
+        count,
+        done: false,
+        extra: true,
+    });
+    Ok(save(db, record))
+}
+
+pub fn remove_extra_task(db: &Db, settings: &Settings, id: &str) -> DayRecord {
+    let mut record = today_record(db, settings);
+    record.tasks.retain(|t| !(t.extra && t.id == id));
     save(db, record)
 }
 
@@ -109,10 +139,23 @@ mod tests {
             status: "pending".into(),
             weight_kg: None,
             comment: String::new(),
-            tasks: vec![DayTask { id: "squats".into(), title: "old".into(), count: 1, done: true }],
+            tasks: vec![DayTask { id: "squats".into(), title: "old".into(), count: 1, done: true, extra: false }],
             updated_at: 1,
             steps: None,
         }
+    }
+
+    #[test]
+    fn extra_task_for_today_survives_realignment_and_can_be_removed() {
+        let settings = Settings::default();
+        let mut record = build_record(&today(), None, &settings);
+        let usual = record.tasks.len();
+        record.tasks.push(DayTask { id: "extra-1".into(), title: "Пресс".into(), count: 20, done: true, extra: true });
+
+        let again = build_record(&today(), Some(record), &settings);
+        assert_eq!(again.tasks.len(), usual + 1);
+        let extra = again.tasks.last().unwrap();
+        assert!(extra.extra && extra.done && extra.title == "Пресс");
     }
 
     #[test]

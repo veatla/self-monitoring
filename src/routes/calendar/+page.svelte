@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { getLocalTimeZone, parseDate, today, type DateValue } from "@internationalized/date";
   import { listen } from "@tauri-apps/api/event";
-  import { Check, ChevronLeft, ChevronRight, RotateCcw, Save, SkipForward } from "@lucide/svelte";
+  import { CalendarCheck, Check, RotateCcw, Save, SkipForward } from "@lucide/svelte";
   import Chart from "$lib/Chart.svelte";
   import { Button } from "$lib/components/ui/button";
+  import { Calendar, Day as CalendarDay } from "$lib/components/ui/calendar";
   import * as Card from "$lib/components/ui/card";
   import { Label } from "$lib/components/ui/label";
   import { Input } from "$lib/components/ui/input";
@@ -12,13 +14,13 @@
   import {
     dateKey,
     getDays,
+    getSettings,
     saveDayNotes,
     setDayStatus,
     type DayRecord,
     type DayStatus,
   } from "$lib/api";
 
-  const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
   const STATUS_LABEL: Record<DayStatus, string> = {
     done: "Выполнено",
     skipped: "Пропущено",
@@ -26,28 +28,17 @@
   };
 
   const todayKey = dateKey(new Date());
-  let cursor = $state(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  // The month shown by the calendar; the dropdowns and arrows move it.
+  let placeholder = $state<DateValue>(today(getLocalTimeZone()));
+  let value = $state<DateValue | undefined>(today(getLocalTimeZone()));
+  let stepsGoal = $state(10000);
   let records = $state<Record<string, DayRecord>>({});
   let selected = $state(todayKey);
   let weight = $state("");
   let comment = $state("");
   let message = $state("");
 
-  const monthTitle = $derived(
-    cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" }),
-  );
-
-  // Cells for the grid: leading blanks (Monday first) then every day of the month.
-  const cells = $derived.by(() => {
-    const y = cursor.getFullYear();
-    const m = cursor.getMonth();
-    const lead = (new Date(y, m, 1).getDay() + 6) % 7;
-    const count = new Date(y, m + 1, 0).getDate();
-    return [
-      ...Array.from({ length: lead }, () => null),
-      ...Array.from({ length: count }, (_, i) => dateKey(new Date(y, m, i + 1))),
-    ];
-  });
+  const cursor = $derived(new Date(placeholder.year, placeholder.month - 1, 1));
 
   const selectedRecord = $derived(records[selected]);
   const weightPoints = $derived(
@@ -57,14 +48,6 @@
       .slice(-90)
       .map((r) => ({ label: r.date, value: r.weight_kg as number })),
   );
-  const stepsPoints = $derived(
-    Object.values(records)
-      .filter((r) => r.steps != null)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(-30)
-      .map((r) => ({ label: r.date, value: r.steps as number })),
-  );
-
   async function load() {
     // Wide range so the charts have history; the grid only reads the shown month.
     const from = dateKey(new Date(cursor.getFullYear(), cursor.getMonth() - 3, 1));
@@ -73,17 +56,34 @@
     records = Object.fromEntries(list.map((r) => [r.date, r]));
   }
 
+  /**
+   * Reload after another device changed something. The weight and comment inputs
+   * follow the new values only if the user has not edited them in the meantime.
+   */
+  async function reloadKeepingEdits() {
+    const before = records[selected];
+    const oldWeight = before?.weight_kg?.toString() ?? "";
+    const oldComment = before?.comment ?? "";
+    await load();
+    const now = records[selected];
+    if (weight === oldWeight) weight = now?.weight_kg?.toString() ?? "";
+    if (comment === oldComment) comment = now?.comment ?? "";
+  }
+
   function select(date: string) {
     selected = date;
+    value = parseDate(date);
     const r = records[date];
     weight = r?.weight_kg?.toString() ?? "";
     comment = r?.comment ?? "";
     message = "";
   }
 
-  function shift(delta: number) {
-    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1);
-    load();
+  function goToday() {
+    const t = today(getLocalTimeZone());
+    placeholder = t;
+    value = t;
+    select(todayKey);
   }
 
   async function saveNotes() {
@@ -113,9 +113,10 @@
   }
 
   onMount(() => {
+    getSettings().then((s) => (stepsGoal = s.steps_goal));
     load().then(() => select(todayKey));
-    const unlisten = listen("synced", () => load());
-    const onVisible = () => document.visibilityState === "visible" && load();
+    const unlisten = listen("synced", () => reloadKeepingEdits());
+    const onVisible = () => document.visibilityState === "visible" && reloadKeepingEdits();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       unlisten.then((f) => f());
@@ -123,43 +124,55 @@
     };
   });
 
+  // Reload when the visible month changes (arrows or dropdowns). `!` beats the
+  // calendar's own "today" and "selected" colors so the status stays visible.
+  $effect(() => {
+    void placeholder.year;
+    void placeholder.month;
+    untrack(() => load());
+  });
+
   const STATUS_CLASS: Record<DayStatus, string> = {
-    done: "bg-emerald-700 text-white hover:bg-emerald-600",
-    skipped: "bg-amber-700 text-white hover:bg-amber-600",
-    pending: "bg-muted hover:bg-muted/70",
+    done: "bg-emerald-700! text-white!",
+    skipped: "bg-amber-700! text-white!",
+    pending: "bg-muted!",
   };
+
+  const stepsPercent = $derived(
+    selectedRecord?.steps != null && stepsGoal > 0 ? Math.min(100, (selectedRecord.steps / stepsGoal) * 100) : 0,
+  );
 </script>
 
 <main class="mx-auto grid max-w-4xl gap-4 p-4 md:grid-cols-2">
   <Card.Root>
     <Card.Header class="flex-row items-center justify-between">
-      <Button variant="outline" size="icon" onclick={() => shift(-1)} aria-label="Предыдущий месяц"><ChevronLeft /></Button>
-      <Card.Title class="text-sm capitalize">{monthTitle}</Card.Title>
-      <Button variant="outline" size="icon" onclick={() => shift(1)} aria-label="Следующий месяц"><ChevronRight /></Button>
+      <Card.Title class="text-sm">Календарь</Card.Title>
+      <Button variant="outline" size="sm" onclick={goToday}><CalendarCheck /> Сегодня</Button>
     </Card.Header>
     <Card.Content class="flex flex-col gap-3">
-      <div class="grid grid-cols-7 gap-1">
-        {#each WEEKDAYS as d (d)}<div class="text-muted-foreground text-center text-xs">{d}</div>{/each}
-        {#each cells as date, i (date ?? `blank-${i}`)}
-          {#if date}
-            {@const status = records[date]?.status}
-            <button
-              class={cn(
-                "aspect-square rounded-md border-2 border-transparent text-sm transition-colors",
-                status ? STATUS_CLASS[status] : "bg-card hover:bg-muted/50",
-                date === todayKey && "border-muted-foreground",
-                date === selected && "border-foreground",
-              )}
-              onclick={() => select(date)}
-              aria-label="{date}: {status ? STATUS_LABEL[status] : 'нет данных'}"
-            >
-              {Number(date.slice(8))}
-            </button>
-          {:else}
-            <div></div>
-          {/if}
-        {/each}
-      </div>
+      <Calendar
+        type="single"
+        bind:value
+        bind:placeholder
+        locale="ru-RU"
+        weekStartsOn={1}
+        captionLayout="dropdown"
+        monthFormat="long"
+        preventDeselect
+        class="mx-auto w-fit p-0 [--cell-size:--spacing(10)]"
+        onValueChange={(v) => v && v.toString() !== selected && select(v.toString())}
+      >
+        {#snippet day({ day, outsideMonth })}
+          {@const status = records[day.toString()]?.status}
+          <CalendarDay
+            class={cn(
+              status && !outsideMonth && STATUS_CLASS[status],
+              "data-[selected]:ring-foreground data-[selected]:ring-2",
+              outsideMonth && "opacity-40",
+            )}
+          />
+        {/snippet}
+      </Calendar>
       <ul class="text-muted-foreground flex flex-wrap gap-4 text-xs">
         <li class="flex items-center gap-1.5"><i class="size-3 rounded-sm bg-emerald-700"></i> выполнено</li>
         <li class="flex items-center gap-1.5"><i class="size-3 rounded-sm bg-amber-700"></i> пропущено</li>
@@ -173,10 +186,20 @@
       <Card.Title class="text-sm">{selected}</Card.Title>
       <Card.Description>
         {selectedRecord ? STATUS_LABEL[selectedRecord.status] : "Нет записи"}
-        {#if selectedRecord?.steps != null}· шагов: {selectedRecord.steps}{/if}
       </Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-3">
+      <div class="flex flex-col gap-1.5">
+        <div class="flex items-baseline justify-between text-sm">
+          <span>Шаги</span>
+          <span class="text-muted-foreground text-xs">
+            {selectedRecord?.steps != null ? selectedRecord.steps : "нет данных"}{stepsGoal > 0 ? ` / ${stepsGoal}` : ""}
+          </span>
+        </div>
+        <div class="bg-muted h-2 overflow-hidden rounded-full">
+          <div class="bg-primary h-full rounded-full" style="width: {stepsPercent}%"></div>
+        </div>
+      </div>
       {#if selectedRecord?.tasks.length}
         <ul class="text-sm">
           {#each selectedRecord.tasks as t (t.id)}
@@ -204,12 +227,7 @@
     </Card.Content>
   </Card.Root>
 
-  <div class="grid gap-4 md:col-span-2 md:grid-cols-2">
-    <Card.Root>
-      <Card.Content><Chart title="Вес, кг" kind="line" unit="кг" points={weightPoints} /></Card.Content>
-    </Card.Root>
-    <Card.Root>
-      <Card.Content><Chart title="Шаги за 30 дней" kind="bar" points={stepsPoints} /></Card.Content>
-    </Card.Root>
-  </div>
+  <Card.Root class="md:col-span-2">
+    <Card.Content><Chart title="Вес, кг" kind="line" unit="кг" points={weightPoints} /></Card.Content>
+  </Card.Root>
 </main>

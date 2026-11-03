@@ -126,6 +126,14 @@
       </Card.Content>
     </Card.Root>
 
+    <Card.Root>
+      <Card.Header><Card.Title class="text-sm">Шаги</Card.Title></Card.Header>
+      <Card.Content class="flex items-center gap-3">
+        {@render field("steps-goal", "Цель на день, шагов")}
+        <Input id="steps-goal" class="w-28" type="number" min="0" step="500" bind:value={settings.steps_goal} />
+      </Card.Content>
+    </Card.Root>
+
     {#if isAndroid}
       <Card.Root>
         <Card.Header><Card.Title class="text-sm">Уведомления</Card.Title></Card.Header>

@@ -32,12 +32,15 @@ export interface Settings {
   reminder_times: string[];
   report_time: string;
   reminder_sound: "notification" | "ringtone" | "alarm" | "silent";
+  steps_goal: number;
 }
 
 export type DayStatus = "pending" | "done" | "skipped";
 
 export interface DayTask extends Task {
   done: boolean;
+  /** Added for this day only. */
+  extra?: boolean;
 }
 
 export interface DayRecord {
@@ -68,6 +71,9 @@ export const previewRestScreen =() => invoke<void>("preview_rest");
 export const getToday =() => invoke<DayRecord>("get_today");
 export const setTaskDone = (id: string, done: boolean) =>
   invoke<DayRecord>("set_task_done", { id, done });
+export const addExtraTask = (title: string, count: number) =>
+  invoke<DayRecord>("add_extra_task", { title, count });
+export const removeExtraTask = (id: string) => invoke<DayRecord>("remove_extra_task", { id });
 export const completeDay = (weightKg: number | null, comment: string) =>
   invoke<void>("complete_day", { weightKg, comment });
 export const skipDay = (weightKg: number | null, comment: string) =>
