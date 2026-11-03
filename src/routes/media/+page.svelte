@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import {
     Camera,
     ChevronLeft,
@@ -250,7 +251,14 @@
   const RADIUS = 20;
   const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-  onMount(() => load(true));
+  onMount(() => {
+    load(true);
+    // A file was added or removed from another device.
+    const unlisten = listen("media-changed", () => (view === "timeline" ? refreshHead() : load(true)));
+    return () => {
+      unlisten.then((f) => f());
+    };
+  });
 </script>
 
 {#snippet preview(src: string)}

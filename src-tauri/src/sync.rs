@@ -174,6 +174,7 @@ pub fn spawn(app: &AppHandle) {
 }
 
 pub fn start(app: AppHandle) {
+    crate::realtime::start(app.clone());
     std::thread::spawn(move || {
         loop {
             if let Err(e) = run_once(&app) {

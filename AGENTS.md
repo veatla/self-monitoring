@@ -29,6 +29,7 @@ control-myself: десктопное приложение (Windows), котор�
 - `db.rs` - SQLite (`control-myself.db` в app config dir): таблицы `days` (один документ на дату), `steps`, `meta`.
 - `days.rs` - правила дня: показывать ли упражнения (не показываем, если день `done` или `skipped`), статусы, итог дня.
 - `sync.rs` - клиент синхронизации (push грязных дней, pull по `cursor`), фон раз в 5 минут и после правок.
+- `realtime.rs` - WebSocket к `/api/ws` сервера: по сообщению `days`/`all` запускает `sync::run_once` (событие `synced`), по `media`/`all` шлёт событие `media-changed`; при подключении сразу синхронизируется, при обрыве переподключается с задержкой 2-60 с. Запускается из `sync::start`.
 - `media.rs` - команды галереи (`media_init/complete/list/delete`), ходят только на сервер синхронизации; байты файлов уходят из webview напрямую в B2 по presigned URL (`src/lib/media.ts`, превью делается в JS). Экран: `src/routes/media` (лента по дням, альбомы по дням, бесконечная прокрутка через IntersectionObserver). Превью фото делает сервер, URL превью стабильный и кэшируется веб-вью (`immutable`), не менять формат URL без нужды.
 - `commands.rs` - команды для фронтенда; обёртки в `src/lib/api.ts`.
 - `src/routes/`: `calendar` (главная), `settings`, `overlay/exercises`, `overlay/rest`, `overlay/pause-hint`, `game-prompt`. График: `src/lib/Chart.svelte`.

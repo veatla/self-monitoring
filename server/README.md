@@ -29,6 +29,8 @@ cargo run --release
 - `POST /api/sync` `{cursor, days: [Day], steps: [Steps]}` -> `{cursor, days, steps}`.
   Сервер сохраняет присланные документы, если их `updated_at` новее сохранённых, и возвращает всё, что изменилось после `cursor`. Новый `cursor` клиент сохраняет для следующего запроса (первый раз 0).
 
+- `GET /api/ws` (WebSocket, заголовок `Authorization: Bearer <token>`) - уведомления об изменениях в реальном времени. Сервер шлёт текстовые сообщения `days` (кто-то записал дни или шаги через `/api/sync`), `media` (файл добавлен или удалён) и `all` (клиент отстал и пропустил сообщения); данные клиент забирает обычными запросами. Каждые 25 секунд сервер шлёт ping. За reverse proxy нужна передача заголовков `Upgrade`/`Connection` и таймаут чтения больше 25 секунд.
+
 Документы:
 
 - `Day`: `{date: "YYYY-MM-DD", status: "pending"|"done"|"skipped", weight_kg: number|null, comment: string, tasks: [...], updated_at: ms}`

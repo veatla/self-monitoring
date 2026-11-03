@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { Button } from "$lib/components/ui/button";
   import { Checkbox } from "$lib/components/ui/checkbox";
   import { Input } from "$lib/components/ui/input";
@@ -31,7 +32,17 @@
     // The phone can change today's state from a notification button while hidden.
     const onVisible = () => document.visibilityState === "visible" && !busy && load();
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    // Another device changed today's state: refresh the tasks but keep what is being typed.
+    const unlisten = listen("synced", async () => {
+      if (busy) return;
+      const fresh = await getToday();
+      day = fresh;
+      tasks = fresh.tasks;
+    });
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      unlisten.then((f) => f());
+    };
   });
 
   function parseWeight(): number | null | undefined {

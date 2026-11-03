@@ -12,6 +12,7 @@ mod overlay;
 #[cfg(desktop)]
 mod session;
 mod media;
+mod realtime;
 mod settings;
 #[cfg(desktop)]
 mod shortcuts;

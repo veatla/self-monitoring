@@ -11,6 +11,7 @@ pub fn today_record(db: &Db, settings: &Settings) -> DayRecord {
 }
 
 pub fn build_record(date: &str, existing: Option<DayRecord>, settings: &Settings) -> DayRecord {
+    let is_new = existing.is_none();
     let mut record = existing.unwrap_or_else(|| DayRecord {
         date: date.to_string(),
         status: "pending".into(),
@@ -20,6 +21,12 @@ pub fn build_record(date: &str, existing: Option<DayRecord>, settings: &Settings
         updated_at: 0,
         steps: None,
     });
+    // Past and completed days keep the tasks they were done with, so changing
+    // the settings does not rewrite history.
+    let follows_settings = is_new || (date == today() && record.status != "done");
+    if !follows_settings {
+        return record;
+    }
     record.tasks = settings
         .tasks
         .iter()
@@ -93,8 +100,12 @@ mod tests {
     use super::*;
 
     fn existing_with_squats_done() -> DayRecord {
+        existing_on("2026-01-01")
+    }
+
+    fn existing_on(date: &str) -> DayRecord {
         DayRecord {
-            date: "2026-01-01".into(),
+            date: date.into(),
             status: "pending".into(),
             weight_kg: None,
             comment: String::new(),
@@ -105,8 +116,24 @@ mod tests {
     }
 
     #[test]
-    fn build_record_keeps_done_flags_by_id() {
+    fn past_day_keeps_its_own_tasks() {
         let r = build_record("2026-01-01", Some(existing_with_squats_done()), &Settings::default());
+        assert_eq!(r.tasks.len(), 1);
+        assert_eq!(r.tasks[0].title, "old");
+        assert_eq!(r.tasks[0].count, 1);
+    }
+
+    #[test]
+    fn done_today_keeps_its_own_tasks() {
+        let mut e = existing_on(&today());
+        e.status = "done".into();
+        let r = build_record(&today(), Some(e), &Settings::default());
+        assert_eq!(r.tasks[0].title, "old");
+    }
+
+    #[test]
+    fn build_record_keeps_done_flags_by_id() {
+        let r = build_record(&today(), Some(existing_on(&today())), &Settings::default());
         assert_eq!(r.tasks.len(), 2);
         assert!(r.tasks[0].done && r.tasks[0].title == "Приседания");
         assert!(!r.tasks[1].done);

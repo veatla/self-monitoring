@@ -316,15 +316,18 @@ pub async fn complete(
     headers: HeaderMap,
     Json(req): Json<IdRequest>,
 ) -> Result<StatusCode, StatusCode> {
-    let changed = {
+    let (user, changed) = {
         let conn = st.conn.lock().unwrap();
         let user = user_from_token(&conn, &headers)?;
-        conn.execute("UPDATE media SET uploaded = 1 WHERE id = ?1 AND user_id = ?2", params![req.id, user])
-            .map_err(internal)?
+        let changed = conn
+            .execute("UPDATE media SET uploaded = 1 WHERE id = ?1 AND user_id = ?2", params![req.id, user])
+            .map_err(internal)?;
+        (user, changed)
     };
     if changed == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
+    st.hub.notify(user, crate::hub::MEDIA);
     let id = req.id;
     tokio::spawn(async move {
         if let Err(e) = generate(st, id).await {
@@ -541,5 +544,6 @@ pub async fn delete(
         .unwrap()
         .execute("DELETE FROM media WHERE id = ?1 AND user_id = ?2", params![req.id, user])
         .map_err(internal)?;
+    st.hub.notify(user, crate::hub::MEDIA);
     Ok(StatusCode::NO_CONTENT)
 }

@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+mod hub;
 mod media;
 pub mod s3;
 
@@ -24,6 +25,8 @@ pub struct AppState {
     thumb_secret: Vec<u8>,
     /// Limits how many previews are generated at once.
     gate: tokio::sync::Semaphore,
+    /// Tells connected devices of a user that something changed.
+    hub: hub::Hub,
 }
 
 pub type Shared = Arc<AppState>;
@@ -67,7 +70,7 @@ impl AppState {
             CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
         )?;
-        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3, thumb_secret, gate: tokio::sync::Semaphore::new(2) }))
+        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3, thumb_secret, gate: tokio::sync::Semaphore::new(2), hub: hub::Hub::default() }))
     }
 }
 
@@ -76,6 +79,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/register", post(register))
         .route("/api/login", post(login))
         .route("/api/sync", post(sync))
+        .route("/api/ws", axum::routing::get(hub::ws))
         .route("/api/media/init", post(media::init))
         .route("/api/media/complete", post(media::complete))
         .route("/api/media/list", post(media::list))
@@ -227,6 +231,7 @@ async fn sync(
     }
 
     let tx = conn.transaction().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut wrote = false;
     let internal = |_| StatusCode::INTERNAL_SERVER_ERROR;
 
     for d in &req.days {
@@ -246,6 +251,7 @@ async fn sync(
             params![user, d.date, d.status, d.weight_kg, d.comment, d.tasks.to_string(), d.updated_at, seq],
         )
         .map_err(internal)?;
+        wrote = true;
     }
     for s in &req.steps {
         let existing: Option<i64> = tx
@@ -262,6 +268,7 @@ async fn sync(
             params![user, s.date, s.steps, s.updated_at, seq],
         )
         .map_err(internal)?;
+        wrote = true;
     }
 
     let mut cursor = req.cursor;
@@ -298,6 +305,9 @@ async fn sync(
         })
         .map_err(internal)?;
     tx.commit().map_err(internal)?;
+    if wrote {
+        st.hub.notify(user, hub::DAYS);
+    }
 
     cursor = days.iter().map(|(s, _)| *s).chain(steps.iter().map(|(s, _)| *s)).fold(cursor, i64::max);
     Ok(Json(SyncResponse {
