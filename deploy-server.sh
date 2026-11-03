@@ -19,6 +19,7 @@ systemctl stop "$SERVICE"
 cp "$BINARY" "$DEST"
 systemctl daemon-reload
 systemctl start "$SERVICE"
+systemctl disable --now caddy 2>/dev/null || true
 
 echo "==> status"
 systemctl status "$SERVICE" --no-pager | tail -5
