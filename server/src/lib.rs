@@ -4,7 +4,8 @@
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng};
 use argon2::Argon2;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use rand::Rng;
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
 mod hub;
+mod limiter;
 mod media;
 pub mod s3;
 
@@ -27,6 +29,8 @@ pub struct AppState {
     gate: tokio::sync::Semaphore,
     /// Tells connected devices of a user that something changed.
     hub: hub::Hub,
+    /// Refuses logins for a while after repeated wrong passwords.
+    logins: limiter::LoginLimiter,
 }
 
 pub type Shared = Arc<AppState>;
@@ -78,7 +82,7 @@ impl AppState {
             CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
         )?;
-        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3, thumb_secret, gate: tokio::sync::Semaphore::new(2), hub: hub::Hub::default() }))
+        Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3, thumb_secret, gate: tokio::sync::Semaphore::new(2), hub: hub::Hub::default(), logins: limiter::LoginLimiter::default() }))
     }
 }
 
@@ -149,22 +153,54 @@ async fn register(State(st): State<Shared>, Json(c): Json<Credentials>) -> Resul
     Ok(Json(TokenResponse { token }))
 }
 
-async fn login(State(st): State<Shared>, Json(c): Json<Credentials>) -> Result<Json<TokenResponse>, StatusCode> {
-    let conn = st.conn.lock().unwrap();
-    let row: Option<(i64, String)> = conn
-        .query_row(
-            "SELECT id, password_hash FROM users WHERE username = ?1",
-            params![c.username.trim()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let (id, hash) = row.ok_or(StatusCode::UNAUTHORIZED)?;
-    let parsed = PasswordHash::new(&hash).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+/// Hash checked when the username does not exist, so the answer takes as long as
+/// for a real account and does not reveal which names are taken.
+static DUMMY_HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     Argon2::default()
-        .verify_password(c.password.as_bytes(), &parsed)
-        .map_err(|_| StatusCode::UNAUTHORIZED)?;
-    Ok(Json(TokenResponse { token: issue_token(&conn, id)? }))
+        .hash_password(b"not a real password", &SaltString::generate(&mut OsRng))
+        .expect("argon2 hashes a constant")
+        .to_string()
+});
+
+async fn login(State(st): State<Shared>, Json(c): Json<Credentials>) -> Response {
+    let username = c.username.trim();
+    // NOCASE in SQLite folds only ASCII, the limiter key folds everything, so
+    // changing letter case does not get extra attempts.
+    let name = username.to_lowercase();
+    if let Err(wait) = st.logins.begin(&name) {
+        let secs = wait.as_secs().max(1).to_string();
+        return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, secs)]).into_response();
+    }
+    let row: Option<(i64, String)> = {
+        let conn = st.conn.lock().unwrap();
+        match conn
+            .query_row("SELECT id, password_hash FROM users WHERE username = ?1", params![username], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+        {
+            Ok(r) => r,
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    };
+    // Argon2 takes tens of milliseconds: off the async threads and without the
+    // database lock, so login attempts do not stall sync for everyone.
+    let hash = row.as_ref().map_or_else(|| DUMMY_HASH.clone(), |(_, h)| h.clone());
+    let password = c.password;
+    let verified = tokio::task::spawn_blocking(move || {
+        PasswordHash::new(&hash).is_ok_and(|p| Argon2::default().verify_password(password.as_bytes(), &p).is_ok())
+    })
+    .await
+    .unwrap_or(false);
+    let Some((id, _)) = row.filter(|_| verified) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    st.logins.success(&name);
+    let conn = st.conn.lock().unwrap();
+    match issue_token(&conn, id) {
+        Ok(token) => Json(TokenResponse { token }).into_response(),
+        Err(s) => s.into_response(),
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -425,6 +461,30 @@ mod tests {
         assert_eq!(s, StatusCode::UNAUTHORIZED);
         let (s, _) = call(&app, "/api/login", None, creds("alice", "password1")).await;
         assert_eq!(s, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn login_is_locked_after_repeated_wrong_passwords() {
+        let app = app(true);
+        call(&app, "/api/register", None, creds("alice", "password1")).await;
+        // A correct login in between resets the counter.
+        for _ in 0..4 {
+            let (s, _) = call(&app, "/api/login", None, creds("alice", "wrong-pass")).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED);
+        }
+        let (s, _) = call(&app, "/api/login", None, creds("alice", "password1")).await;
+        assert_eq!(s, StatusCode::OK);
+
+        for _ in 0..5 {
+            let (s, _) = call(&app, "/api/login", None, creds("Alice", "wrong-pass")).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED);
+        }
+        // Locked now, even with the right password and another letter case.
+        let (s, _) = call(&app, "/api/login", None, creds("ALICE", "password1")).await;
+        assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+        // Unknown names answer 401 like wrong passwords.
+        let (s, _) = call(&app, "/api/login", None, creds("nobody", "password1")).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

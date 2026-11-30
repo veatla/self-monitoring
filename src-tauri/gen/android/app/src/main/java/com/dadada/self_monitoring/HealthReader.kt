@@ -44,48 +44,109 @@ object HealthReader {
 
   val PERMISSIONS: Set<String> = TYPES.map { HealthPermission.getReadPermission(it) }.toSet()
 
-  /** Day metrics for today and the previous days. Returns the number of days stored. */
-  suspend fun syncRecent(context: Context, days: Int = 7): Int {
+  private const val PREFS = "health_sync"
+  private const val MIN_GAP_MS = 5 * 60_000L
+  private const val FULL_GAP_MS = 60 * 60_000L
+  private val running = java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /**
+   * Day metrics for today and the previous days. Returns the number of days stored.
+   * Health Connect has a request quota, so calls are throttled: a run within 5 minutes of the
+   * previous one is skipped (unless [force]) and the full week is re-read at most once an hour,
+   * otherwise only today and yesterday.
+   */
+  suspend fun syncRecent(context: Context, days: Int = 7, force: Boolean = false): Int {
     val dir = NativeBridge.dataDir(context)
     if (!StepsReader.isAvailable(context)) return 0
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val now = System.currentTimeMillis()
+    // The permission status is refreshed on every call, even when the read itself is throttled,
+    // otherwise a "no access" note stays on screen after the user has granted access.
+    val granted = try {
+      HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+    } catch (e: Exception) {
+      emptySet()
+    }
+    val can = { type: KClass<out Record> -> HealthPermission.getReadPermission(type) in granted }
+    val missing = TYPES.filterNot(can).map { it.simpleName!!.removeSuffix("Record") }
+    var status = if (missing.isEmpty()) "" else "Нет доступа к данным: ${missing.joinToString(", ")}. Health Connect → Разрешения приложений → Self Monitoring"
+    if (status != prefs.getString("status", null)) {
+      prefs.edit().putString("status", status).apply()
+      NativeBridge.setMeta(dir, "health_status", status)
+    }
+    if (!force && now - prefs.getLong("last_run", 0) < MIN_GAP_MS) return 0
+    if (!running.compareAndSet(false, true)) return 0
+    prefs.edit().putLong("last_run", now).apply()
     return try {
       val client = HealthConnectClient.getOrCreate(context)
-      val granted = client.permissionController.getGrantedPermissions()
-      val can = { type: KClass<out Record> -> HealthPermission.getReadPermission(type) in granted }
-      val missing = TYPES.filterNot(can).map { it.simpleName!!.removeSuffix("Record") }
-      NativeBridge.setMeta(
-        dir,
-        "health_status",
-        if (missing.isEmpty()) "" else "Нет доступа к данным: ${missing.joinToString(", ")}. Health Connect → Разрешения приложений → Self Monitoring"
-      )
 
+      val fullDue = now - prefs.getLong("last_full", 0) >= FULL_GAP_MS
+      val count = if (fullDue) days else minOf(days, 2)
       val zone = ZoneId.systemDefault()
       var stored = 0
-      for (i in 0 until days) {
+      var failure: Exception? = null
+      var fullOk = true
+      loop@ for (i in 0 until count) {
         val date = LocalDate.now(zone).minusDays(i.toLong())
         val start = date.atStartOfDay(zone).toInstant()
         val end = if (i == 0) Instant.now() else date.plusDays(1).atStartOfDay(zone).toInstant()
         val range = TimeRangeFilter.between(start, end)
         val json = JSONObject()
 
-        if (can(HeartRateRecord::class)) heartRate(client, range, json)
-        if (can(OxygenSaturationRecord::class)) oxygen(client, range, json)
-        if (can(BloodPressureRecord::class)) bloodPressure(client, range, json)
-        if (can(WeightRecord::class)) weight(client, range, json)
-        if (can(SleepSessionRecord::class)) sleep(client, start, end, zone, json)
-        calories(client, range, json, can(TotalCaloriesBurnedRecord::class), can(ActiveCaloriesBurnedRecord::class))
-        if (can(ExerciseSessionRecord::class)) workouts(client, range, json)
+        val steps = listOf<Pair<Boolean, suspend () -> Unit>>(
+          can(HeartRateRecord::class) to { heartRate(client, range, json) },
+          can(OxygenSaturationRecord::class) to { oxygen(client, range, json) },
+          can(BloodPressureRecord::class) to { bloodPressure(client, range, json) },
+          can(WeightRecord::class) to { weight(client, range, json) },
+          can(SleepSessionRecord::class) to { sleep(client, start, end, zone, json) },
+          true to { calories(client, range, json, can(TotalCaloriesBurnedRecord::class), can(ActiveCaloriesBurnedRecord::class)) },
+          can(ExerciseSessionRecord::class) to { workouts(client, range, json) },
+        )
+        for ((enabled, step) in steps) {
+          if (!enabled) continue
+          try {
+            step()
+          } catch (e: Exception) {
+            // One failing metric must not drop the others; a quota error ends the run.
+            Log.e("ControlMyself", "reading health data failed", e)
+            fullOk = false
+            if (e.message?.contains("foreground", ignoreCase = true) == true) {
+              // Workouts can only be read while the app is on screen. Not an error: the previous
+              // value stays (Rust merges days) and the next run from the screen retries at once.
+              prefs.edit().putLong("last_run", 0).apply()
+              continue
+            }
+            failure = e
+            if (e.message?.contains("quota", ignoreCase = true) == true) {
+              // Quota refills slowly: do not touch Health Connect again for an hour.
+              prefs.edit().putLong("last_run", now + 60 * 60_000L - MIN_GAP_MS).apply()
+              if (json.length() > 0) { NativeBridge.saveHealth(dir, date.toString(), json.toString()); stored++ }
+              break@loop
+            }
+          }
+        }
 
+        Log.i("ControlMyself", "health $date: $json")
         if (json.length() > 0) {
           NativeBridge.saveHealth(dir, date.toString(), json.toString())
           stored++
         }
       }
+      if (fullDue && fullOk) prefs.edit().putLong("last_full", now).apply()
+      if (failure != null && stored == 0) {
+        status = "Не удалось прочитать данные здоровья: ${failure.javaClass.simpleName} ${failure.message ?: ""}".trim()
+      } else if (stored == 0 && status.isEmpty()) {
+        status = "Health Connect не вернул данных здоровья за сегодня${if (count > 1) " и предыдущие дни" else ""}. Проверьте, что Mi Fitness записывает их в Health Connect"
+      }
+      Log.i("ControlMyself", "health sync: days=$count stored=$stored status='$status'")
+      NativeBridge.setMeta(dir, "health_status", status)
       stored
     } catch (e: Exception) {
       Log.e("ControlMyself", "reading health data failed", e)
       NativeBridge.setMeta(dir, "health_status", "Не удалось прочитать данные здоровья: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
       0
+    } finally {
+      running.set(false)
     }
   }
 
@@ -93,11 +154,13 @@ object HealthReader {
   private suspend fun <T : Record> readAll(client: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> {
     val out = ArrayList<T>()
     var token: String? = null
+    var pages = 0
     do {
       val resp = client.readRecords(ReadRecordsRequest(type, range, pageSize = 1000, pageToken = token))
       out += resp.records
       token = resp.pageToken
-    } while (token != null)
+      // Stop on an empty page and cap the pages: every request counts against the quota.
+    } while (!token.isNullOrEmpty() && resp.records.isNotEmpty() && ++pages < 10)
     return out
   }
 

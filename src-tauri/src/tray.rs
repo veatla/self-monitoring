@@ -27,7 +27,14 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             "show_exercises" => crate::overlay::show_exercises(app),
             "settings" => crate::overlay::show_settings(app),
             "emergency" => crate::overlay::emergency_close(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                // Закрываем окна до выхода, иначе WebView2 при завершении процесса
+                // ругается на Chrome_WidgetWin_0 и процесс возвращает код 255.
+                for (_, window) in app.webview_windows() {
+                    let _ = window.destroy();
+                }
+                app.exit(0);
+            }
             _ => {}
         })
         .build(app)?;

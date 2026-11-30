@@ -2,7 +2,9 @@ package com.dadada.self_monitoring
 
 import android.content.Context
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.NetworkType
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -22,7 +24,7 @@ class ReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     Notifications.ensureChannels(context)
 
     StepsReader.syncRecentSteps(context)
-    HealthReader.syncRecent(context)
+    HealthReader.syncRecent(context, force = true)
     val error = NativeBridge.runSync(NativeBridge.dataDir(context))
 
     return when {
@@ -35,7 +37,11 @@ class ReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         Result.success()
       }
       else -> {
-        if (!quiet) Notifications.showFailure(context, error)
+        // The first failure is usually a network switch (Wi-Fi to mobile data): retry
+        // silently and only complain when the next attempt also fails.
+        if (!quiet && (runAttemptCount >= 1 || runAttemptCount + 1 >= MAX_ATTEMPTS)) {
+          Notifications.showFailure(context, error)
+        }
         if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
       }
     }
@@ -49,6 +55,8 @@ class ReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     fun enqueue(context: Context, quiet: Boolean) {
       val request = OneTimeWorkRequestBuilder<ReportWorker>()
         .setInputData(workDataOf(KEY_QUIET to quiet))
+        // Wait for a connection instead of failing at once (and nagging) without one.
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.MINUTES)
         .build()
       // A loud request must not be dropped because a quiet one is already queued.

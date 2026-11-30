@@ -22,7 +22,9 @@ fn show_if_open(app: &AppHandle) {
     let skip = {
         let state = app.state::<AppState>();
         let s: std::sync::MutexGuard<Settings> = state.settings.lock().unwrap();
-        s.is_user_excluded(&current_user()) || !crate::days::is_day_open(&state.db)
+        s.is_user_excluded(&current_user())
+            || !s.exercise_time_reached()
+            || !crate::days::is_day_open(&state.db)
     };
     if skip {
         return;

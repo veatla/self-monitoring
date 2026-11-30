@@ -40,6 +40,9 @@ pub struct Settings {
     /// Executables that are never treated as games (browsers, players).
     pub fullscreen_exclusions: Vec<String>,
     pub excluded_users: Vec<String>,
+    /// Desktop: local time (HH:MM) from which the exercises overlay is shown (once a day,
+    /// then on every unlock until the day is done or skipped).
+    pub exercise_time: String,
     pub eyes_break_enabled: bool,
     pub break_interval_min: u32,
     pub break_duration_sec: u32,
@@ -74,6 +77,7 @@ impl Default for Settings {
                 .map(|s| s.to_string())
                 .collect(),
             excluded_users: vec!["Guest".into(), "Гость".into()],
+            exercise_time: "22:00".into(),
             eyes_break_enabled: true,
             break_interval_min: 20,
             break_duration_sec: 20,
@@ -109,6 +113,14 @@ impl Settings {
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, json);
         }
+    }
+
+    /// True once the local time has reached `exercise_time` (an invalid value counts as 22:00).
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    pub fn exercise_time_reached(&self) -> bool {
+        let at = chrono::NaiveTime::parse_from_str(self.exercise_time.trim(), "%H:%M")
+            .unwrap_or_else(|_| chrono::NaiveTime::from_hms_opt(22, 0, 0).unwrap());
+        chrono::Local::now().time() >= at
     }
 
     #[cfg_attr(not(desktop), allow(dead_code))]

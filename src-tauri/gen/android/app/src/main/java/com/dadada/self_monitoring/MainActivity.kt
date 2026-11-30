@@ -25,7 +25,7 @@ class MainActivity : TauriActivity() {
   private val requestSteps =
     registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
       // Each metric is optional, so any granted permission is enough to start reading.
-      if (granted.isNotEmpty()) syncInBackground()
+      if (granted.isNotEmpty()) syncInBackground(force = true)
     }
 
   private var webView: WebView? = null
@@ -50,11 +50,13 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    NativeBridge.setForeground(true)
     syncInBackground()
   }
 
   override fun onPause() {
     super.onPause()
+    NativeBridge.setForeground(false)
     // Settings may have changed reminder times while the app was open.
     Scheduler.scheduleAll(this)
   }
@@ -86,11 +88,11 @@ class MainActivity : TauriActivity() {
   }
 
   /** Steps from Health Connect first, then a normal sync so other devices see them. */
-  private fun syncInBackground() {
+  private fun syncInBackground(force: Boolean = false) {
     thread {
       runBlocking {
         StepsReader.syncRecentSteps(this@MainActivity)
-        HealthReader.syncRecent(this@MainActivity)
+        HealthReader.syncRecent(this@MainActivity, force = force)
       }
       NativeBridge.runSync(NativeBridge.dataDir(this))
     }

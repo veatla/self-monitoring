@@ -21,6 +21,9 @@ object NativeBridge {
 
   @JvmStatic external fun saveSteps(dir: String, date: String, steps: Long)
 
+  /** Tells Rust whether the app is on screen (background network activity is paused otherwise). */
+  @JvmStatic external fun setForeground(foreground: Boolean)
+
   /** One day of Health Connect metrics as a JSON object (see HealthReader). */
   @JvmStatic external fun saveHealth(dir: String, date: String, json: String)
 

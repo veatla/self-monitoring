@@ -82,6 +82,7 @@ pub fn show_rest(app: &AppHandle) {
     {
         return;
     }
+    crate::media_pause::pause_all();
     open_on_all_monitors(app, "rest-", "overlay/rest", Lock::Rest);
 }
 

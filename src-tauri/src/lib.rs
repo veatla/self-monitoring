@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android_bridge;
+#[cfg(desktop)]
+mod autostart;
 mod commands;
 mod days;
 mod db;
@@ -14,6 +16,8 @@ mod scheduler;
 #[cfg(desktop)]
 mod session;
 mod media;
+#[cfg(desktop)]
+mod media_pause;
 mod realtime;
 mod settings;
 #[cfg(desktop)]
@@ -41,10 +45,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
         .setup(|app| {
             let dir = data_dir(app)?;
             let db = db::Db::open(&dir.join("control-myself.db"))?;
@@ -60,8 +60,7 @@ pub fn run() {
             session::start(handle.clone());
             game_watch::start(handle.clone());
 
-            // The app autostarts at logon, so show the exercises right away.
-            session::trigger_exercises(&handle);
+            autostart::refresh(&handle);
 
             // Closing the settings window hides it; the app lives in the tray.
             if let Some(main) = app.get_webview_window("main") {
@@ -103,6 +102,8 @@ pub fn run() {
             commands::snooze_reminder,
             commands::get_game_running,
             commands::toggle_eyes_break,
+            autostart::get_autostart,
+            autostart::set_autostart,
             commands::add_game,
             commands::ignore_exe,
         ])

@@ -7,6 +7,7 @@
   import { Label } from "$lib/components/ui/label";
   import * as NativeSelect from "$lib/components/ui/native-select";
   import { Switch } from "$lib/components/ui/switch";
+  import { invoke } from "@tauri-apps/api/core";
   import { goto } from "$app/navigation";
   import { auth, refreshAuth } from "$lib/auth.svelte";
   import { isAndroid } from "$lib/platform";
@@ -45,8 +46,7 @@
   onMount(async () => {
     settings = await getSettings();
     if (!isAndroid) {
-      const { isEnabled } = await import("@tauri-apps/plugin-autostart");
-      autostart = await isEnabled();
+      autostart = await invoke<boolean>("get_autostart");
     }
   });
 
@@ -88,6 +88,10 @@
     if (!settings) return;
     status = "";
     const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!isAndroid && !timeRe.test(settings.exercise_time)) {
+      status = "Время упражнений должно быть в формате ЧЧ:ММ, например 22:00";
+      return;
+    }
     if (isAndroid && ![...settings.reminder_times, settings.report_time].every((t) => timeRe.test(t))) {
       status = "Время должно быть в формате ЧЧ:ММ, например 18:00";
       return;
@@ -95,9 +99,7 @@
     try {
       await saveSettings($state.snapshot(settings) as Settings);
       if (!isAndroid) {
-        const { enable, disable } = await import("@tauri-apps/plugin-autostart");
-        if (autostart) await enable();
-        else await disable();
+        await invoke("set_autostart", { enabled: autostart });
       }
       status = "Сохранено";
     } catch (e) {
@@ -165,6 +167,20 @@
         </Card.Content>
       </Card.Root>
     {:else}
+      <Card.Root>
+        <Card.Header><Card.Title class="text-sm">Время упражнений</Card.Title></Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <div class="flex items-center gap-3">
+            {@render field("exercise-time", "Показывать окно с тренировкой в")}
+            <Input id="exercise-time" class="w-28" bind:value={settings.exercise_time} placeholder="22:00" />
+          </div>
+          <p class="text-muted-foreground text-xs">
+            Окно появляется в это время (если не запущена игра, тогда после неё). Если компьютер включили
+            позже, окно покажется при запуске или разблокировке. День выполнен или пропущен - не показывается.
+          </p>
+        </Card.Content>
+      </Card.Root>
+
       <Card.Root>
         <Card.Header><Card.Title class="text-sm">Отдых для глаз</Card.Title></Card.Header>
         <Card.Content class="flex flex-col gap-3">

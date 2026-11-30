@@ -9,9 +9,26 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong, jstring};
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
+static FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app is on screen. The WebSocket and the periodic sync run only then:
+/// the end-of-day report is sent by `ReportWorker`, and opening the app syncs at once.
+pub fn is_foreground() -> bool {
+    FOREGROUND.load(Ordering::Relaxed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_dadada_self_1monitoring_NativeBridge_setForeground(
+    _env: JNIEnv,
+    _class: JClass,
+    foreground: jboolean,
+) {
+    FOREGROUND.store(foreground != 0, Ordering::Relaxed);
+}
 
 /// Lets background code tell the open screen to reload (the phone has no other channel).
 pub fn set_app(app: AppHandle) {

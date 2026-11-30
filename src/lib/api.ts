@@ -29,6 +29,7 @@ export interface Settings {
   server_url: string;
   sync_username: string;
   sync_token: string;
+  exercise_time: string;
   reminder_times: string[];
   report_time: string;
   reminder_sound: "notification" | "ringtone" | "alarm" | "silent";

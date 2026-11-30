@@ -313,16 +313,23 @@ impl Db {
             .optional()
             .ok()
             .flatten();
-        let same = current
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .is_some_and(|c| &c == data);
-        if same {
+        // New keys overlay the stored ones. A background read cannot see some metrics
+        // (workouts need the app on screen) and must not erase what an earlier read found.
+        let current: Option<serde_json::Value> =
+            current.and_then(|s| serde_json::from_str(&s).ok());
+        let mut merged = current.clone().unwrap_or_else(|| serde_json::json!({}));
+        if let (Some(m), Some(new)) = (merged.as_object_mut(), data.as_object()) {
+            for (k, v) in new {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        if current.as_ref() == Some(&merged) {
             return false;
         }
         conn.execute(
             "INSERT INTO health (date, data, updated_at, dirty) VALUES (?1, ?2, ?3, 1)
              ON CONFLICT(date) DO UPDATE SET data = ?2, updated_at = ?3, dirty = 1",
-            params![date, data.to_string(), now_ms()],
+            params![date, merged.to_string(), now_ms()],
         )
         .is_ok()
     }
@@ -400,7 +407,10 @@ mod tests {
         assert!(!db.save_local_health("2026-01-01", &serde_json::json!({"sleep_min": 420, "hr_avg": 70})));
         assert!(db.dirty_health().is_empty());
         assert!(db.save_local_health("2026-01-01", &serde_json::json!({"hr_avg": 72})));
-        assert_eq!(db.dirty_health()[0].data["hr_avg"], 72);
+        let dirty = db.dirty_health();
+        assert_eq!(dirty[0].data["hr_avg"], 72);
+        // A read that lacks some metrics keeps the ones found earlier.
+        assert_eq!(dirty[0].data["sleep_min"], 420);
     }
 
     #[test]

@@ -139,8 +139,18 @@ mod imp {
             let own_pid = std::process::id();
             let mut tracked: Option<Tracked> = None;
             let mut planner = Planner::default();
+            // Day on which the scheduled exercises were already requested.
+            let mut exercises_day: Option<chrono::NaiveDate> = None;
             loop {
                 std::thread::sleep(TICK);
+                let today = chrono::Local::now().date_naive();
+                if exercises_day != Some(today) {
+                    let due = app.state::<AppState>().settings.lock().unwrap().exercise_time_reached();
+                    if due {
+                        exercises_day = Some(today);
+                        crate::session::trigger_exercises(&app);
+                    }
+                }
                 tick(&app, own_pid, &mut tracked, &mut planner);
             }
         });
