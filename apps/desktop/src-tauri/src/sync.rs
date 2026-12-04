@@ -219,28 +219,10 @@ pub fn spawn(app: &AppHandle) {
     });
 }
 
-/// On the phone the background network traffic stops while the app is not on screen
-/// (a socket with pings and a poll every few minutes keep the radio awake and drain
-/// the battery). Opening the app syncs at once; `ReportWorker` sends the day report.
-pub(crate) fn paused_in_background() -> bool {
-    #[cfg(target_os = "android")]
-    {
-        !crate::android_bridge::is_foreground()
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        false
-    }
-}
-
 pub fn start(app: AppHandle) {
     crate::realtime::start(app.clone());
     std::thread::spawn(move || {
         loop {
-            if paused_in_background() {
-                std::thread::sleep(Duration::from_secs(15));
-                continue;
-            }
             if let Err(e) = run_once(&app) {
                 eprintln!("sync failed: {e}");
             }

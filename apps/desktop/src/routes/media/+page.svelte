@@ -26,7 +26,6 @@
     type MediaCursor,
     type MediaItem,
   } from "$lib/api";
-  import { useBack } from "$lib/back.svelte";
   import { isAbort, uploadMedia } from "$lib/media";
 
   interface Upload {
@@ -57,10 +56,6 @@
   let pendingDelete = $state<MediaItem | null>(null);
   let uploads = $state<Upload[]>([]);
   let sentinel = $state<HTMLElement | null>(null);
-
-  // Android back closes the viewer / the confirmation instead of leaving the app.
-  useBack(() => !!opened, () => (opened = null));
-  useBack(() => !!pendingDelete, () => (pendingDelete = null));
 
   let counter = 0;
   // Bumped on every reset so a slow response for the previous view is ignored.

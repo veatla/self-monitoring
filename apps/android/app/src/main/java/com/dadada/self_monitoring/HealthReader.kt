@@ -26,8 +26,8 @@ import kotlin.reflect.KClass
 
 /**
  * Reads daily health metrics (heart rate, SpO2, blood pressure, weight, sleep,
- * calories, workouts) from Health Connect and stores one JSON object per day
- * through Rust. Each type is read only if its permission was granted, so a
+ * calories, workouts) from Health Connect and stores one JSON object per day.
+ * Each type is read only if its permission was granted, so a
  * partial grant still works. Stress has no Health Connect type and is not read.
  */
 object HealthReader {
@@ -56,7 +56,7 @@ object HealthReader {
    * otherwise only today and yesterday.
    */
   suspend fun syncRecent(context: Context, days: Int = 7, force: Boolean = false): Int {
-    val dir = NativeBridge.dataDir(context)
+    val db = context.app.db
     if (!StepsReader.isAvailable(context)) return 0
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val now = System.currentTimeMillis()
@@ -72,7 +72,7 @@ object HealthReader {
     var status = if (missing.isEmpty()) "" else "Нет доступа к данным: ${missing.joinToString(", ")}. Health Connect → Разрешения приложений → Self Monitoring"
     if (status != prefs.getString("status", null)) {
       prefs.edit().putString("status", status).apply()
-      NativeBridge.setMeta(dir, "health_status", status)
+      db.setMeta("health_status", status)
     }
     if (!force && now - prefs.getLong("last_run", 0) < MIN_GAP_MS) return 0
     if (!running.compareAndSet(false, true)) return 0
@@ -112,7 +112,7 @@ object HealthReader {
             fullOk = false
             if (e.message?.contains("foreground", ignoreCase = true) == true) {
               // Workouts can only be read while the app is on screen. Not an error: the previous
-              // value stays (Rust merges days) and the next run from the screen retries at once.
+              // value stays (the database merges them) and the next run from the screen retries at once.
               prefs.edit().putLong("last_run", 0).apply()
               continue
             }
@@ -120,7 +120,7 @@ object HealthReader {
             if (e.message?.contains("quota", ignoreCase = true) == true) {
               // Quota refills slowly: do not touch Health Connect again for an hour.
               prefs.edit().putLong("last_run", now + 60 * 60_000L - MIN_GAP_MS).apply()
-              if (json.length() > 0) { NativeBridge.saveHealth(dir, date.toString(), json.toString()); stored++ }
+              if (json.length() > 0) { db.saveLocalHealth(date.toString(), json); stored++ }
               break@loop
             }
           }
@@ -128,7 +128,7 @@ object HealthReader {
 
         Log.i("ControlMyself", "health $date: $json")
         if (json.length() > 0) {
-          NativeBridge.saveHealth(dir, date.toString(), json.toString())
+          db.saveLocalHealth(date.toString(), json)
           stored++
         }
       }
@@ -139,11 +139,11 @@ object HealthReader {
         status = "Health Connect не вернул данных здоровья за сегодня${if (count > 1) " и предыдущие дни" else ""}. Проверьте, что Mi Fitness записывает их в Health Connect"
       }
       Log.i("ControlMyself", "health sync: days=$count stored=$stored status='$status'")
-      NativeBridge.setMeta(dir, "health_status", status)
+      db.setMeta("health_status", status)
       stored
     } catch (e: Exception) {
       Log.e("ControlMyself", "reading health data failed", e)
-      NativeBridge.setMeta(dir, "health_status", "Не удалось прочитать данные здоровья: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+      db.setMeta("health_status", "Не удалось прочитать данные здоровья: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
       0
     } finally {
       running.set(false)

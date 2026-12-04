@@ -52,18 +52,6 @@ pub fn get_today(state: State<AppState>) -> DayRecord {
 }
 
 /// Marks a task. The exercises screen stays open until the user presses "Готово".
-/// Why steps are missing on the phone (set by the Kotlin side), if it knows.
-#[tauri::command]
-pub fn steps_status(state: State<AppState>) -> Option<String> {
-    state.db.get_meta("steps_status").filter(|s| !s.is_empty())
-}
-
-/// Which Health Connect metrics are unavailable on the phone (set by the Kotlin side), if any.
-#[tauri::command]
-pub fn health_status(state: State<AppState>) -> Option<String> {
-    state.db.get_meta("health_status").filter(|s| !s.is_empty())
-}
-
 #[tauri::command]
 pub fn set_task_done(state: State<AppState>, id: String, done: bool) -> DayRecord {
     days::set_task_done(&state.db, &settings_of(&state), &id, done)

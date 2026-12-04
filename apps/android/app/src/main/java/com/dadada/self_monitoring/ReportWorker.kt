@@ -4,46 +4,42 @@ import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.NetworkType
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.dadada.self_monitoring.data.ServerError
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
  * Sends the day report (day state, weight, comment, steps) to the server.
- * On failure it shows a notification and retries; `quiet` runs (after a
- * notification button) stay silent so a missing network does not nag.
+ * On failure it shows a notification and retries; `quiet` runs stay silent so a
+ * missing network does not nag.
  */
 class ReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-  override suspend fun doWork(): Result {
+  override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
     val context = applicationContext
     val quiet = inputData.getBoolean(KEY_QUIET, false)
     Notifications.ensureChannels(context)
 
     StepsReader.syncRecentSteps(context)
     HealthReader.syncRecent(context, force = true)
-    val error = NativeBridge.runSync(NativeBridge.dataDir(context))
-
-    return when {
-      error.isEmpty() -> {
+    try {
+      if (context.app.syncNow()) {
         Notifications.cancelFailure(context)
-        Result.success()
+      } else if (!quiet) {
+        Notifications.showFailure(context, "Вы не вошли на сервер синхронизации")
       }
-      error == NativeBridge.NOT_CONFIGURED -> {
-        if (!quiet) Notifications.showFailure(context, "Сервер синхронизации не настроен")
-        Result.success()
-      }
-      else -> {
-        // The first failure is usually a network switch (Wi-Fi to mobile data): retry
-        // silently and only complain when the next attempt also fails.
-        if (!quiet && (runAttemptCount >= 1 || runAttemptCount + 1 >= MAX_ATTEMPTS)) {
-          Notifications.showFailure(context, error)
-        }
-        if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
-      }
+      Result.success()
+    } catch (e: ServerError) {
+      // The first failure is usually a network switch (Wi-Fi to mobile data): retry
+      // silently and only complain when the next attempt also fails.
+      if (!quiet && runAttemptCount >= 1) Notifications.showFailure(context, e.message!!)
+      if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
     }
   }
 

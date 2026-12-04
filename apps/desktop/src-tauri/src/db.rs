@@ -76,7 +76,6 @@ impl Db {
     }
 
     fn from_conn(conn: Connection) -> rusqlite::Result<Self> {
-        // The phone's background workers and the app open the same file.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS days (
@@ -252,27 +251,6 @@ impl Db {
         );
     }
 
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    /// Records a step count measured on this device and marks it for the next sync.
-    /// Unchanged values are ignored so repeated reads do not cause sync traffic.
-    pub fn save_local_steps(&self, date: &str, steps: i64) -> bool {
-        let conn = self.conn.lock().unwrap();
-        let current: Option<i64> = conn
-            .query_row("SELECT steps FROM steps WHERE date = ?1", params![date], |r| r.get(0))
-            .optional()
-            .ok()
-            .flatten();
-        if current == Some(steps) {
-            return false;
-        }
-        conn.execute(
-            "INSERT INTO steps (date, steps, updated_at, dirty) VALUES (?1, ?2, ?3, 1)
-             ON CONFLICT(date) DO UPDATE SET steps = ?2, updated_at = ?3, dirty = 1",
-            params![date, steps, now_ms()],
-        )
-        .is_ok()
-    }
-
     pub fn dirty_steps(&self) -> Vec<StepsRecord> {
         let conn = self.conn.lock().unwrap();
         conn.prepare("SELECT date, steps, updated_at FROM steps WHERE dirty = 1")
@@ -301,37 +279,6 @@ impl Db {
              WHERE excluded.updated_at > health.updated_at",
             params![rec.date, rec.data.to_string(), rec.updated_at],
         );
-    }
-
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    /// Records metrics read on this device and marks them for the next sync.
-    /// Unchanged values are ignored so repeated reads do not cause sync traffic.
-    pub fn save_local_health(&self, date: &str, data: &serde_json::Value) -> bool {
-        let conn = self.conn.lock().unwrap();
-        let current: Option<String> = conn
-            .query_row("SELECT data FROM health WHERE date = ?1", params![date], |r| r.get(0))
-            .optional()
-            .ok()
-            .flatten();
-        // New keys overlay the stored ones. A background read cannot see some metrics
-        // (workouts need the app on screen) and must not erase what an earlier read found.
-        let current: Option<serde_json::Value> =
-            current.and_then(|s| serde_json::from_str(&s).ok());
-        let mut merged = current.clone().unwrap_or_else(|| serde_json::json!({}));
-        if let (Some(m), Some(new)) = (merged.as_object_mut(), data.as_object()) {
-            for (k, v) in new {
-                m.insert(k.clone(), v.clone());
-            }
-        }
-        if current.as_ref() == Some(&merged) {
-            return false;
-        }
-        conn.execute(
-            "INSERT INTO health (date, data, updated_at, dirty) VALUES (?1, ?2, ?3, 1)
-             ON CONFLICT(date) DO UPDATE SET data = ?2, updated_at = ?3, dirty = 1",
-            params![date, merged.to_string(), now_ms()],
-        )
-        .is_ok()
     }
 
     pub fn dirty_health(&self) -> Vec<HealthRecord> {
@@ -395,25 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn local_health_is_dirty_until_pushed_and_unchanged_values_are_ignored() {
-        let db = Db::open_in_memory().unwrap();
-        let a = serde_json::json!({"hr_avg": 70, "sleep_min": 420});
-        assert!(db.save_local_health("2026-01-01", &a));
-        let dirty = db.dirty_health();
-        assert_eq!(dirty.len(), 1);
-        assert_eq!(dirty[0].data["hr_avg"], 70);
-        db.mark_health_clean("2026-01-01", dirty[0].updated_at);
-        assert!(db.dirty_health().is_empty());
-        assert!(!db.save_local_health("2026-01-01", &serde_json::json!({"sleep_min": 420, "hr_avg": 70})));
-        assert!(db.dirty_health().is_empty());
-        assert!(db.save_local_health("2026-01-01", &serde_json::json!({"hr_avg": 72})));
-        let dirty = db.dirty_health();
-        assert_eq!(dirty[0].data["hr_avg"], 72);
-        // A read that lacks some metrics keeps the ones found earlier.
-        assert_eq!(dirty[0].data["sleep_min"], 420);
-    }
-
-    #[test]
     fn range_includes_health_only_days_and_attaches_health_to_days() {
         let db = Db::open_in_memory().unwrap();
         db.upsert_day(&day("2026-01-02", "done", 10));
@@ -466,21 +394,6 @@ mod tests {
         let got = db.get_day("2026-01-01").unwrap();
         assert_eq!(got.status, "skipped");
         assert!(db.dirty_days().is_empty());
-    }
-
-    #[test]
-    fn local_steps_are_dirty_until_pushed_and_unchanged_values_are_ignored() {
-        let db = Db::open_in_memory().unwrap();
-        db.save_local_steps("2026-01-01", 1000);
-        let dirty = db.dirty_steps();
-        assert_eq!(dirty.len(), 1);
-        assert_eq!(dirty[0].steps, 1000);
-        db.mark_steps_clean("2026-01-01", dirty[0].updated_at);
-        assert!(db.dirty_steps().is_empty());
-        db.save_local_steps("2026-01-01", 1000);
-        assert!(db.dirty_steps().is_empty());
-        db.save_local_steps("2026-01-01", 1500);
-        assert_eq!(db.dirty_steps()[0].steps, 1500);
     }
 
     #[test]

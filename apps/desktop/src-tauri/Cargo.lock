@@ -3195,7 +3195,6 @@ version = "0.1.0"
 dependencies = [
  "auto-launch",
  "chrono",
- "jni",
  "rusqlite",
  "serde",
  "serde_json",

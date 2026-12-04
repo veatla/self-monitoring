@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Health } from "$lib/api";
 
-  let { health, note = null }: { health: Health | null | undefined; note?: string | null } = $props();
+  let { health }: { health: Health | null | undefined } = $props();
 
   const WORKOUT_LABEL: Record<string, string> = {
     walking: "Ходьба",
@@ -72,8 +72,5 @@
     {/if}
   {:else}
     <p class="text-muted-foreground text-xs">нет данных</p>
-  {/if}
-  {#if note}
-    <p class="text-muted-foreground text-xs">{note}</p>
   {/if}
 </div>

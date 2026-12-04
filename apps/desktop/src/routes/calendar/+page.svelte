@@ -16,8 +16,6 @@
     dateKey,
     getDays,
     getSettings,
-    stepsStatus,
-    healthStatus,
     saveDayNotes,
     setDayStatus,
     type DayRecord,
@@ -35,10 +33,6 @@
   let placeholder = $state<DateValue>(today(getLocalTimeZone()));
   let value = $state<DateValue | undefined>(today(getLocalTimeZone()));
   let stepsGoal = $state(10000);
-  // Why the phone has no steps (set by the Android side); empty when all is well.
-  let stepsNote = $state<string | null>(null);
-  // Which health metrics the phone cannot read (missing permissions); empty when all is well.
-  let healthNote = $state<string | null>(null);
   let records = $state<Record<string, DayRecord>>({});
   let selected = $state(todayKey);
   let weight = $state("");
@@ -121,13 +115,9 @@
 
   onMount(() => {
     getSettings().then((s) => (stepsGoal = s.steps_goal));
-    stepsStatus().then((n) => (stepsNote = n));
-    healthStatus().then((n) => (healthNote = n));
     load().then(() => select(todayKey));
     const unlisten = listen("synced", () => {
       reloadKeepingEdits();
-      stepsStatus().then((n) => (stepsNote = n));
-      healthStatus().then((n) => (healthNote = n));
     });
     const onVisible = () => document.visibilityState === "visible" && reloadKeepingEdits();
     document.addEventListener("visibilitychange", onVisible);
@@ -212,11 +202,8 @@
         <div class="bg-muted h-2 overflow-hidden rounded-full">
           <div class="bg-primary h-full rounded-full" style="width: {stepsPercent}%"></div>
         </div>
-        {#if stepsNote && selected === todayKey && selectedRecord?.steps == null}
-          <p class="text-muted-foreground text-xs">{stepsNote}</p>
-        {/if}
       </div>
-      <HealthSummary health={selectedRecord?.health} note={selected === todayKey ? healthNote : null} />
+      <HealthSummary health={selectedRecord?.health} />
       {#if selectedRecord?.tasks.length}
         <ul class="text-sm">
           {#each selectedRecord.tasks as t (t.id)}

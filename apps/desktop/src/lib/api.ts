@@ -30,9 +30,6 @@ export interface Settings {
   sync_username: string;
   sync_token: string;
   exercise_time: string;
-  reminder_times: string[];
-  report_time: string;
-  reminder_sound: "notification" | "ringtone" | "alarm" | "silent";
   steps_goal: number;
 }
 
@@ -101,8 +98,6 @@ export const snoozeReminder = (kind: ReminderKind, minutes: number | null) =>
   invoke<void>("snooze_reminder", { kind, minutes });
 export const getGameRunning = () => invoke<boolean>("get_game_running");
 export const previewRestScreen =() => invoke<void>("preview_rest");
-export const stepsStatus = () => invoke<string | null>("steps_status");
-export const healthStatus = () => invoke<string | null>("health_status");
 export const getToday =() => invoke<DayRecord>("get_today");
 export const setTaskDone = (id: string, done: boolean) =>
   invoke<DayRecord>("set_task_done", { id, done });

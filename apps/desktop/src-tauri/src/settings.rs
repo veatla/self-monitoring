@@ -40,7 +40,7 @@ pub struct Settings {
     /// Executables that are never treated as games (browsers, players).
     pub fullscreen_exclusions: Vec<String>,
     pub excluded_users: Vec<String>,
-    /// Desktop: local time (HH:MM) from which the exercises overlay is shown (once a day,
+    /// Local time (HH:MM) from which the exercises overlay is shown (once a day,
     /// then on every unlock until the day is done or skipped).
     pub exercise_time: String,
     pub eyes_break_enabled: bool,
@@ -53,12 +53,6 @@ pub struct Settings {
     pub server_url: String,
     pub sync_username: String,
     pub sync_token: String,
-    /// Phone: local times (HH:MM) of the "do your exercises" notifications.
-    pub reminder_times: Vec<String>,
-    /// Phone: local time (HH:MM) when the day report is sent to the server.
-    pub report_time: String,
-    /// Phone: reminder sound - "notification" (default), "ringtone", "alarm" or "silent".
-    pub reminder_sound: String,
     /// Daily steps goal shown in the calendar.
     pub steps_goal: u32,
 }
@@ -87,9 +81,6 @@ impl Default for Settings {
             server_url: SERVER_URL.into(),
             sync_username: String::new(),
             sync_token: String::new(),
-            reminder_times: vec!["10:00".into(), "18:00".into()],
-            report_time: "22:00".into(),
-            reminder_sound: "notification".into(),
             steps_goal: 10000,
         }
     }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.self_monitoring" parent="android:Theme.Material.NoActionBar">
+        <!-- Dark from the first frame, before Compose draws anything. -->
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:colorBackground">@color/app_background</item>
+    </style>
+</resources>

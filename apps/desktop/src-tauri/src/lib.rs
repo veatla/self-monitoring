@@ -1,5 +1,3 @@
-#[cfg(target_os = "android")]
-mod android_bridge;
 #[cfg(desktop)]
 mod autostart;
 mod commands;
@@ -27,18 +25,7 @@ mod sync;
 #[cfg(desktop)]
 mod tray;
 
-/// Directory shared with the Android background code. On Android the Kotlin
-/// side exports `CONTROL_MYSELF_DIR` before the app starts.
-fn data_dir(app: &tauri::App) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-    use tauri::Manager;
-    if let Some(dir) = std::env::var_os("CONTROL_MYSELF_DIR") {
-        return Ok(dir.into());
-    }
-    Ok(app.path().app_config_dir()?)
-}
-
 #[cfg(desktop)]
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri::{Manager, WindowEvent};
 
@@ -46,7 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            let dir = data_dir(app)?;
+            let dir = app.path().app_config_dir()?;
             let db = db::Db::open(&dir.join("control-myself.db"))?;
             app.manage(state::AppState::new(dir.join("settings.json"), db));
             let handle = app.handle().clone();
@@ -78,8 +65,6 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::get_today,
-            commands::steps_status,
-            commands::health_status,
             commands::set_task_done,
             commands::add_extra_task,
             commands::remove_extra_task,
@@ -116,46 +101,4 @@ pub fn run() {
                 }
             }
         });
-}
-
-#[cfg(mobile)]
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
-            use tauri::Manager;
-            let dir = data_dir(app)?;
-            let db = db::Db::open(&dir.join("control-myself.db"))?;
-            app.manage(state::AppState::new(dir.join("settings.json"), db));
-            #[cfg(target_os = "android")]
-            android_bridge::set_app(app.handle().clone());
-            sync::start(app.handle().clone());
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            commands::get_settings,
-            commands::save_settings,
-            commands::get_today,
-            commands::steps_status,
-            commands::health_status,
-            commands::set_task_done,
-            commands::add_extra_task,
-            commands::remove_extra_task,
-            commands::complete_day,
-            commands::skip_day,
-            commands::get_days,
-            commands::save_day_notes,
-            commands::set_day_status,
-            commands::sync_login,
-            commands::sync_now,
-            commands::sync_logout,
-            media::media_init,
-            media::media_complete,
-            media::media_list,
-            media::media_albums,
-            media::media_delete,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
 }

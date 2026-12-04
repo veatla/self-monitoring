@@ -51,10 +51,6 @@ pub fn start(app: AppHandle) {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
-            if crate::sync::paused_in_background() {
-                std::thread::sleep(Duration::from_secs(15));
-                continue;
-            }
             match session(&app, &url, &token, &mut delay) {
                 Ok(()) => {}
                 Err(e) => eprintln!("realtime: {e}"),
@@ -100,10 +96,6 @@ fn session(app: &AppHandle, url: &str, token: &str, delay: &mut Duration) -> Res
             Err(Error::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
                 if last_seen.elapsed() > SILENCE_LIMIT {
                     return Err("no pings from the server".into());
-                }
-                // App left the screen: close the socket so the radio can sleep.
-                if crate::sync::paused_in_background() {
-                    return Ok(());
                 }
                 let state = app.state::<AppState>();
                 let s = state.settings.lock().unwrap();

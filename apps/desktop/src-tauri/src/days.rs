@@ -1,6 +1,5 @@
 //! Day-level rules: when exercises are shown and how a day gets its status.
-//! Works on `&Db` and `&Settings` so both the app and the Android background
-//! entry points (notification buttons) share the same logic.
+//! Works on `&Db` and `&Settings`, so it is tested without the app.
 
 use crate::db::{Db, DayRecord, DayTask, now_ms, today};
 use crate::settings::Settings;
@@ -115,17 +114,6 @@ pub fn finalize(
     Ok(save(db, record))
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-/// Notification button "Сделал": marks every task and the day as done.
-pub fn complete_all(db: &Db, settings: &Settings) -> Result<DayRecord, String> {
-    let mut record = today_record(db, settings);
-    for t in record.tasks.iter_mut() {
-        t.done = true;
-    }
-    save(db, record);
-    finalize(db, settings, "done", None, None)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,17 +185,6 @@ mod tests {
         assert_eq!(day.status, "skipped");
         assert_eq!(day.weight_kg, Some(80.0));
         assert_eq!(day.comment, "срочные дела");
-    }
-
-    #[test]
-    fn completing_after_a_skip_turns_the_day_into_done() {
-        let db = Db::open_in_memory().unwrap();
-        let settings = Settings::default();
-        finalize(&db, &settings, "skipped", None, None).unwrap();
-        complete_all(&db, &settings).unwrap();
-        let day = db.get_day(&today()).unwrap();
-        assert_eq!(day.status, "done");
-        assert!(day.tasks.iter().all(|t| t.done));
     }
 
     #[test]

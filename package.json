@@ -1,0 +1,11 @@
+{
+  "name": "control-myself",
+  "private": true,
+  "workspaces": [
+    "apps/desktop"
+  ],
+  "scripts": {
+    "desktop": "bun run --cwd apps/desktop tauri",
+    "check": "bun run --cwd apps/desktop check"
+  }
+}

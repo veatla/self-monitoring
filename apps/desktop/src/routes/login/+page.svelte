@@ -3,7 +3,6 @@
   import { onMount } from "svelte";
   import { getSettings, syncLogin } from "$lib/api";
   import { auth, refreshAuth } from "$lib/auth.svelte";
-  import { isAndroid } from "$lib/platform";
   import { Button } from "$lib/components/ui/button";
   import * as Card from "$lib/components/ui/card";
   import { Input } from "$lib/components/ui/input";
@@ -25,7 +24,7 @@
       await syncLogin(username, password, register);
       password = "";
       await refreshAuth();
-      await goto(isAndroid ? "/today" : "/calendar", { replaceState: true });
+      await goto("/calendar", { replaceState: true });
     } catch (e) {
       error = String(e);
     }
