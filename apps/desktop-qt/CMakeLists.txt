@@ -4,7 +4,7 @@ project(control-myself VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Network WebSockets Test)
 qt_standard_project_setup()
 
 # Settings, storage, day rules and the scheduler: no UI, covered by tests.
@@ -23,9 +23,22 @@ qt_add_library(cm-core STATIC
 target_include_directories(cm-core PUBLIC src)
 target_link_libraries(cm-core PUBLIC Qt6::Core Qt6::Sql)
 
+# Sync with the server and its change notifications.
+qt_add_library(cm-sync STATIC
+    src/sync/protocol.cpp
+    src/sync/protocol.h
+    src/sync/realtime.cpp
+    src/sync/realtime.h
+    src/sync/sync_client.cpp
+    src/sync/sync_client.h
+)
+target_link_libraries(cm-sync PUBLIC cm-core Qt6::Network Qt6::WebSockets)
+
 qt_add_library(cm-ui STATIC
     src/ui/dialogs.cpp
     src/ui/dialogs.h
+    src/ui/login_dialog.cpp
+    src/ui/login_dialog.h
     src/ui/rest_view.cpp
     src/ui/rest_view.h
     src/ui/snooze_bar.cpp
@@ -59,11 +72,11 @@ qt_add_executable(control-myself WIN32
     src/win/system.h
 )
 target_compile_definitions(control-myself PRIVATE UNICODE _UNICODE)
-target_link_libraries(control-myself PRIVATE cm-ui user32 wtsapi32)
+target_link_libraries(control-myself PRIVATE cm-ui cm-sync user32 wtsapi32)
 
 enable_testing()
-foreach(name core scheduler ui)
+foreach(name core scheduler sync ui)
     qt_add_executable(${name}-test tests/${name}_test.cpp)
-    target_link_libraries(${name}-test PRIVATE cm-ui Qt6::Test)
+    target_link_libraries(${name}-test PRIVATE cm-ui cm-sync Qt6::Test)
     add_test(NAME ${name} COMMAND ${name}-test)
 endforeach()

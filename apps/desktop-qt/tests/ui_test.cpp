@@ -1,4 +1,5 @@
 #include "ui/dialogs.h"
+#include "ui/login_dialog.h"
 #include "ui/theme.h"
 #include "ui/today_form.h"
 
@@ -69,6 +70,22 @@ private slots:
         QWidget *prompt = ui::gamePrompt("game.exe", [&](const ui::GameAnswer &a) { answer = a; });
         prompt->findChildren<QPushButton *>().last()->click();
         QVERIFY(answer && !answer->kind);
+    }
+
+    void loginShowsTheErrorAndAllowsAnotherTry() {
+        QStringList results{"Неверный логин, пароль или токен"};
+        int attempts = 0;
+        QWidget *dialog = ui::loginDialog("me", [&](const ui::Credentials &c, auto done) {
+            ++attempts;
+            QCOMPARE(c.username, "me");
+            done(results.value(0));
+        });
+        auto *login = dialog->findChild<QPushButton *>("login");
+        login->click();
+        QVERIFY(login->isEnabled());
+        login->click();
+        QCOMPARE(attempts, 2);
+        delete dialog;
     }
 
     // Saves a picture of the exercises screen when CM_SCREENSHOT is set.

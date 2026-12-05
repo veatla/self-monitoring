@@ -3,6 +3,8 @@
 #include "core/days.h"
 #include "core/scheduler.h"
 #include "overlay.h"
+#include "sync/realtime.h"
+#include "sync/sync_client.h"
 
 #include <QObject>
 #include <QPointer>
@@ -29,7 +31,15 @@ public:
     void addGame(const cm::Game &game);
     void ignoreExe(const QString &exe);
 
+    // Starts syncing and listening for changes on the server.
+    void startSync();
+    void syncNow(cm::sync::Client::Done done);
+    bool loggedIn() const { return !settings_.syncToken.isEmpty(); }
+    void showLogin();
+    void logout();
+
     // Queues the exercises if they are due; the watcher shows them when nothing blocks.
+    // Syncs first: the day may already be done on the phone.
     void requestExercisesIfDue();
 
     void showExercises();
@@ -42,6 +52,7 @@ public:
 
 private:
     void save();
+    bool exercisesDue() const;
     void finishExercises();
     void finishRest();
     void closePauseHint();
@@ -49,6 +60,7 @@ private:
     QWidget *createExercises();
     QWidget *createRest();
     void reloadExercises();
+    void onDayEdited();
     void tickRest();
 
     cm::Db &db_;
@@ -60,6 +72,9 @@ private:
     Overlay rest_;
     QTimer restTick_;
     int restLeft_ = 0;
+    cm::sync::Client sync_;
+    cm::sync::Realtime realtime_;
     std::unique_ptr<QWidget> pauseHint_;
+    QPointer<QWidget> login_;
     QPointer<QWidget> gamePrompt_;
 };

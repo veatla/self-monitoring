@@ -2,6 +2,7 @@
 
 #include "core/keys.h"
 #include "ui/dialogs.h"
+#include "ui/login_dialog.h"
 #include "ui/rest_view.h"
 #include "ui/today_form.h"
 #include "win/keyhook.h"
@@ -12,7 +13,15 @@
 
 Controller::Controller(cm::Db &db, cm::Settings settings, QString settingsPath)
     : db_(db), settings_(std::move(settings)), settingsPath_(std::move(settingsPath)),
-      exercises_([this] { return createExercises(); }), rest_([this] { return createRest(); }) {
+      exercises_([this] { return createExercises(); }), rest_([this] { return createRest(); }),
+      sync_(db_, settings_.serverUrl, [this] { return settings_.syncToken; }),
+      realtime_(settings_.serverUrl, [this] { return settings_.syncToken; }) {
+    sync_.pulled = [this] { reloadExercises(); };
+    realtime_.connected = [this] { sync_.sync(); };
+    realtime_.event = [this](const QString &kind) {
+        if (kind == "days" || kind == "all")
+            sync_.sync();
+    };
     restTick_.setInterval(1000);
     connect(&restTick_, &QTimer::timeout, this, [this] { tickRest(); });
 }
@@ -20,6 +29,45 @@ Controller::Controller(cm::Db &db, cm::Settings settings, QString settingsPath)
 Controller::~Controller() {
     win::keyhook::cancel();
     delete gamePrompt_;
+    delete login_;
+}
+
+void Controller::startSync() {
+    sync_.startPeriodic();
+    realtime_.start();
+}
+
+void Controller::syncNow(cm::sync::Client::Done done) {
+    sync_.sync(std::move(done));
+}
+
+void Controller::showLogin() {
+    if (!login_) {
+        login_ = ui::loginDialog(
+            settings_.syncUsername,
+            [this](const ui::Credentials &c, std::function<void(const QString &)> done) {
+                sync_.authenticate(c.username, c.password, c.registerAccount,
+                                   [this, name = c.username.trimmed(),
+                                    done](const QString &token, const QString &error) {
+                                       if (error.isEmpty()) {
+                                           settings_.syncUsername = name;
+                                           settings_.syncToken = token;
+                                           save();
+                                           sync_.resetCursor();
+                                           sync_.sync();
+                                       }
+                                       done(error);
+                                   });
+            });
+    }
+    login_->show();
+    login_->raise();
+    login_->activateWindow();
+}
+
+void Controller::logout() {
+    settings_.syncToken.clear();
+    save();
 }
 
 void Controller::save() {
@@ -51,11 +99,18 @@ void Controller::ignoreExe(const QString &exe) {
     save();
 }
 
+bool Controller::exercisesDue() const {
+    return !settings_.isUserExcluded(qEnvironmentVariable("USERNAME"))
+        && settings_.exerciseTimeReached(QTime::currentTime()) && cm::days::isDayOpen(db_);
+}
+
 void Controller::requestExercisesIfDue() {
-    if (settings_.isUserExcluded(qEnvironmentVariable("USERNAME"))
-        || !settings_.exerciseTimeReached(QTime::currentTime()) || !cm::days::isDayOpen(db_))
+    if (!exercisesDue())
         return;
-    reminders_.request(cm::Kind::Exercises);
+    sync_.refresh(6000, [this] {
+        if (exercisesDue())
+            reminders_.request(cm::Kind::Exercises);
+    });
 }
 
 void Controller::showExercises() {
@@ -106,6 +161,11 @@ void Controller::finishExercises() {
     exercises_.close();
 }
 
+void Controller::onDayEdited() {
+    reloadExercises();
+    sync_.sync();
+}
+
 void Controller::finishRest() {
     restTick_.stop();
     rest_.close();
@@ -130,8 +190,12 @@ QWidget *Controller::createExercises() {
 
     // Each monitor has its own form: show the edits of one on the others.
     auto *form = new TodayForm(db_, settings_,
-                               {.changed = [this] { reloadExercises(); },
-                                .finished = [this] { finishExercises(); }});
+                               {.changed = [this] { onDayEdited(); },
+                                .finished =
+                                    [this] {
+                                        finishExercises();
+                                        sync_.sync();
+                                    }});
 
     auto *layout = new QVBoxLayout(page);
     layout->setSpacing(16);

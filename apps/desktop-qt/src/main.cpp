@@ -39,6 +39,9 @@ int main(int argc, char *argv[]) {
     autostart->setCheckable(true);
     QAction *emergency = menu.addAction("Аварийно закрыть оверлей");
     menu.addSeparator();
+    QAction *syncNow = menu.addAction("Синхронизировать");
+    QAction *account = menu.addAction("Войти…");
+    menu.addSeparator();
     QAction *quit = menu.addAction("Выход");
 
     controller.eyesBreakChanged = [toggle](bool enabled) { toggle->setChecked(enabled); };
@@ -53,6 +56,18 @@ int main(int argc, char *argv[]) {
                      [](bool enabled) { win::autostart::setEnabled(enabled); });
     QObject::connect(emergency, &QAction::triggered, &controller,
                      [&] { controller.emergencyClose(); });
+    QObject::connect(&menu, &QMenu::aboutToShow, account, [&, account, syncNow] {
+        account->setText(controller.loggedIn()
+                             ? QString("Выйти из аккаунта %1").arg(controller.settings().syncUsername)
+                             : QString("Войти…"));
+        syncNow->setEnabled(controller.loggedIn());
+    });
+    QObject::connect(account, &QAction::triggered, &controller, [&] {
+        if (controller.loggedIn())
+            controller.logout();
+        else
+            controller.showLogin();
+    });
     QObject::connect(quit, &QAction::triggered, &app, [&] {
         controller.emergencyClose();
         app.quit();
@@ -62,6 +77,13 @@ int main(int argc, char *argv[]) {
     tray.setToolTip("control-myself");
     tray.setContextMenu(&menu);
     tray.show();
+    QObject::connect(syncNow, &QAction::triggered, &controller, [&] {
+        controller.syncNow([&tray](const QString &error) {
+            tray.showMessage("control-myself", error.isEmpty() ? "Синхронизировано" : error,
+                             error.isEmpty() ? QSystemTrayIcon::Information
+                                             : QSystemTrayIcon::Warning);
+        });
+    });
 
     Hotkeys hotkeys;
     const cm::Settings &settings = controller.settings();
@@ -75,6 +97,7 @@ int main(int argc, char *argv[]) {
                          QSystemTrayIcon::Warning);
 
     win::autostart::refresh();
+    controller.startSync();
     win::SessionWatcher session([&] { controller.requestExercisesIfDue(); });
     GameWatch watch(controller);
 

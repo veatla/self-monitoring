@@ -66,9 +66,10 @@ control-myself: приложения для Windows и Android, которые �
 - Qt 6.12.1 MinGW в `C:\Qt`, всё на C++ (без Rust и webview). Сборка: `pwsh apps/desktop-qt/build.ps1`, результат - `apps/desktop-qt/build/control-myself.exe`.
 - `src/core/` - настройки, SQLite (`Qt Sql`), правила дня, планировщик (`scheduler.cpp`) и клавиши паузы без UI; тесты в `tests/` (Qt Test, запускаются из `build.ps1`; `ui_test` с переменной `CM_SCREENSHOT=<путь.png>` сохраняет снимок экрана упражнений). Данные лежат там же, где у Tauri: `%APPDATA%\com.dadada.self-monitoring`. Пока Qt-версия не заменила Tauri, это ещё одно место с типами и правилами дня.
 - `controller.cpp` - состояние приложения и всё, что на экране; `game_watch.cpp` - опрос раз в 2 с и передача в планировщик; `overlay.cpp` - перекрытия на всех мониторах; `ui/` - формы и тема (только тёмная).
+- `src/sync/` - протокол (`protocol.cpp`), клиент синхронизации на `QNetworkAccessManager` (`sync_client.cpp`) и WebSocket `/api/ws` (`realtime.cpp`, нужен модуль Qt WebSockets). Всё асинхронно на главном потоке; запрос синхронизации во время идущей выполняется следом за ней. Тесты в `tests/sync_test.cpp` поднимают локальный фальшивый сервер.
 - `src/win/` - WinAPI: процессы и простой, события входа/разблокировки (WTS), хук клавиши паузы (ставится только на время ожидания), автозапуск (реестр Run, то же имя `Self Monitoring`, что у Tauri), пауза медиа (через Windows PowerShell: в MinGW нет заголовков `Windows.Media.Control`).
 - Окна и логика живут на главном потоке. Кнопки внутри оверлея закрывают его, поэтому окна удаляются через `deleteLater`.
-- Ещё только в `apps/desktop/`: синхронизация и realtime, календарь, график, настройки, галерея.
+- Вход и выход - пункты трея. Ещё только в `apps/desktop/`: календарь, график, настройки, галерея.
 
 ## Статусы дней
 
