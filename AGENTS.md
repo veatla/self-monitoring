@@ -5,6 +5,7 @@ control-myself: приложения для Windows и Android, которые �
 ## Структура монорепо
 
 - `apps/desktop/` - приложение для Windows (Tauri v2 + SvelteKit).
+- `apps/desktop-qt/` - новое приложение для Windows на Qt Widgets (C++), идёт перенос с `apps/desktop/`.
 - `apps/android/` - нативное приложение для Android (Kotlin + Jetpack Compose).
 - `server/` - отдельный crate с сервером синхронизации (axum + SQLite), см. `server/README.md`. Сервер хранит ключи Backblaze B2 (`B2_*`), индекс медиа и подписывает URL (`server/src/s3.rs`, SigV4 без SDK).
 
@@ -59,6 +60,15 @@ control-myself: приложения для Windows и Android, которые �
 - `ui/` - экраны «Сегодня», «Календарь», «Галерея», «Настройки», вход.
 - `GalleryLock.kt` + `ui/GalleryLockScreen.kt` - PIN из 4 цифр на галерею и вход по отпечатку (`androidx.biometric`, поэтому `MainActivity` - `FragmentActivity`). PIN хранится как PBKDF2-хэш в SharedPreferences `gallery_lock`; после 5 ошибок каждая следующая попытка ждёт 30 с. Галерея блокируется, когда приложение уходит с экрана; камера и выбор файлов не блокируют, если открыты не дольше 5 минут. Выход из аккаунта сбрасывает PIN (это и восстановление забытого). На вкладке галереи стоит `FLAG_SECURE`.
 - На мобильном нет игр, хоткеев, автозагрузки.
+
+## Desktop на Qt
+
+- Qt 6.12.1 MinGW в `C:\Qt`, всё на C++ (без Rust и webview). Сборка: `pwsh apps/desktop-qt/build.ps1`, результат - `apps/desktop-qt/build/control-myself.exe`.
+- `src/core/` - настройки, SQLite (`Qt Sql`), правила дня, планировщик (`scheduler.cpp`) и клавиши паузы без UI; тесты в `tests/` (Qt Test, запускаются из `build.ps1`; `ui_test` с переменной `CM_SCREENSHOT=<путь.png>` сохраняет снимок экрана упражнений). Данные лежат там же, где у Tauri: `%APPDATA%\com.dadada.self-monitoring`. Пока Qt-версия не заменила Tauri, это ещё одно место с типами и правилами дня.
+- `controller.cpp` - состояние приложения и всё, что на экране; `game_watch.cpp` - опрос раз в 2 с и передача в планировщик; `overlay.cpp` - перекрытия на всех мониторах; `ui/` - формы и тема (только тёмная).
+- `src/win/` - WinAPI: процессы и простой, события входа/разблокировки (WTS), хук клавиши паузы (ставится только на время ожидания), автозапуск (реестр Run, то же имя `Self Monitoring`, что у Tauri), пауза медиа (через Windows PowerShell: в MinGW нет заголовков `Windows.Media.Control`).
+- Окна и логика живут на главном потоке. Кнопки внутри оверлея закрывают его, поэтому окна удаляются через `deleteLater`.
+- Ещё только в `apps/desktop/`: синхронизация и realtime, календарь, график, настройки, галерея.
 
 ## Статусы дней
 

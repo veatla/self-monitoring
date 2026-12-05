@@ -26,3 +26,6 @@ apps/desktop/target/
 # will have schema files for capabilities auto-completion
 
 apps/desktop/gen/schemas
+
+# Qt desktop build
+apps/desktop-qt/build/

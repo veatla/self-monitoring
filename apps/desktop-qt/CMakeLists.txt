@@ -1,0 +1,69 @@
+cmake_minimum_required(VERSION 3.21)
+project(control-myself VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Test)
+qt_standard_project_setup()
+
+# Settings, storage, day rules and the scheduler: no UI, covered by tests.
+qt_add_library(cm-core STATIC
+    src/core/days.cpp
+    src/core/days.h
+    src/core/db.cpp
+    src/core/db.h
+    src/core/keys.cpp
+    src/core/keys.h
+    src/core/scheduler.cpp
+    src/core/scheduler.h
+    src/core/settings.cpp
+    src/core/settings.h
+)
+target_include_directories(cm-core PUBLIC src)
+target_link_libraries(cm-core PUBLIC Qt6::Core Qt6::Sql)
+
+qt_add_library(cm-ui STATIC
+    src/ui/dialogs.cpp
+    src/ui/dialogs.h
+    src/ui/rest_view.cpp
+    src/ui/rest_view.h
+    src/ui/snooze_bar.cpp
+    src/ui/snooze_bar.h
+    src/ui/theme.cpp
+    src/ui/theme.h
+    src/ui/today_form.cpp
+    src/ui/today_form.h
+)
+target_link_libraries(cm-ui PUBLIC cm-core Qt6::Widgets)
+
+qt_add_executable(control-myself WIN32
+    src/main.cpp
+    src/controller.cpp
+    src/controller.h
+    src/game_watch.cpp
+    src/game_watch.h
+    src/hotkeys.cpp
+    src/hotkeys.h
+    src/overlay.cpp
+    src/overlay.h
+    src/win/autostart.cpp
+    src/win/autostart.h
+    src/win/keyhook.cpp
+    src/win/keyhook.h
+    src/win/media_pause.cpp
+    src/win/media_pause.h
+    src/win/session.cpp
+    src/win/session.h
+    src/win/system.cpp
+    src/win/system.h
+)
+target_compile_definitions(control-myself PRIVATE UNICODE _UNICODE)
+target_link_libraries(control-myself PRIVATE cm-ui user32 wtsapi32)
+
+enable_testing()
+foreach(name core scheduler ui)
+    qt_add_executable(${name}-test tests/${name}_test.cpp)
+    target_link_libraries(${name}-test PRIVATE cm-ui Qt6::Test)
+    add_test(NAME ${name} COMMAND ${name}-test)
+endforeach()
