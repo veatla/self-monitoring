@@ -45,6 +45,9 @@ QWidget#overlay QLabel#title { font-size: 48px; font-weight: 700; }
 QWidget#overlay QLabel#timer { font-size: 160px; font-weight: 700; }
 QLabel#muted { color: #9f9fa9; }
 QLabel#error { color: #ff6467; }
+QLabel#heading { font-size: 18px; font-weight: 600; }
+QProgressBar { border: none; border-radius: 4px; background: #27272a; }
+QProgressBar::chunk { border-radius: 4px; background: #2b7fff; }
 QWidget#hint { background: #18181b; border: 2px solid #193cb8; }
 QWidget#hint QLabel { border: none; font-size: 16px; }
 )");

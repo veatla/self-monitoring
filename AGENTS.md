@@ -69,7 +69,8 @@ control-myself: приложения для Windows и Android, которые �
 - `src/sync/` - протокол (`protocol.cpp`), клиент синхронизации на `QNetworkAccessManager` (`sync_client.cpp`) и WebSocket `/api/ws` (`realtime.cpp`, нужен модуль Qt WebSockets). Всё асинхронно на главном потоке; запрос синхронизации во время идущей выполняется следом за ней. Тесты в `tests/sync_test.cpp` поднимают локальный фальшивый сервер.
 - `src/win/` - WinAPI: процессы и простой, события входа/разблокировки (WTS), хук клавиши паузы (ставится только на время ожидания), автозапуск (реестр Run, то же имя `Self Monitoring`, что у Tauri), пауза медиа (через Windows PowerShell: в MinGW нет заголовков `Windows.Media.Control`).
 - Окна и логика живут на главном потоке. Кнопки внутри оверлея закрывают его, поэтому окна удаляются через `deleteLater`.
-- Вход и выход - пункты трея. Ещё только в `apps/desktop/`: календарь, график, настройки, галерея.
+- Главное окно (`ui/main_window.cpp`) открывается из трея и без входа показывает только кнопку входа: календарь (`calendar_page.cpp`, график `line_chart.cpp`) и настройки (`settings_page.cpp`). Экраны не зависят от `Controller`, связь через `std::function` в `main.cpp`. `ui_test` с `CM_SCREENSHOT` сохраняет и их снимки (`<путь>.calendar.png`, `<путь>.settings.png`).
+- Ещё только в `apps/desktop/`: галерея.
 
 ## Статусы дней
 

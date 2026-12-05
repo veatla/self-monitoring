@@ -1,10 +1,15 @@
+#include "core/health.h"
+#include "ui/calendar_page.h"
 #include "ui/dialogs.h"
+#include "ui/settings_page.h"
 #include "ui/login_dialog.h"
 #include "ui/theme.h"
 #include "ui/today_form.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QJsonArray>
+#include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTest>
@@ -86,6 +91,104 @@ private slots:
         login->click();
         QCOMPARE(attempts, 2);
         delete dialog;
+    }
+
+    void calendarEditsTheSelectedDay() {
+        auto db = Db::open(":memory:");
+        QVERIFY(db);
+        const Settings settings;
+        int changed = 0;
+        CalendarPage page(*db, settings, [&] { ++changed; });
+        page.select(QDate(2026, 1, 15));
+        auto *weight = page.findChild<QLineEdit *>("weight");
+        weight->setText("81,5");
+        page.findChild<QPushButton *>("save")->click();
+        QCOMPARE(*db->day("2026-01-15")->weightKg, 81.5);
+        page.findChild<QPushButton *>("skipped")->click();
+        QCOMPARE(db->day("2026-01-15")->status, "skipped");
+        // A change from elsewhere does not overwrite what is being typed.
+        weight->setText("90");
+        QVERIFY(days::saveNotes(*db, settings, "2026-01-15", "70", "с телефона"));
+        page.reload();
+        QCOMPARE(weight->text(), "90");
+        QCOMPARE(page.findChild<QPlainTextEdit *>()->toPlainText(), "с телефона");
+        QCOMPARE(changed, 2);
+    }
+
+    void settingsFormReadsBackEdits() {
+        Settings settings;
+        settings.syncToken = "t";
+        settings.games = {{"a.exe", GameKind::Casual, "P"}};
+        std::optional<Settings> saved;
+        SettingsPage page({.save =
+                               [&](const Settings &s, bool) {
+                                   saved = s;
+                                   return QString();
+                               },
+                           .previewRest = {},
+                           .syncNow = {},
+                           .logout = {}});
+        page.load(settings, false);
+        page.findChild<QPushButton *>("removeTask")->click();
+        page.findChild<QPushButton *>("addTask")->click();
+        page.findChildren<QLineEdit *>("taskTitle").last()->setText("Пресс");
+        auto *name = page.findChild<QLineEdit *>("newGame");
+        name->setText("dota2");
+        emit name->returnPressed();
+        name->setText("A.exe");
+        emit name->returnPressed();
+        page.putGame({"b.exe", GameKind::Focus, "Esc"});
+        page.setEyesBreak(false);
+        page.findChild<QPushButton *>("save")->click();
+        QVERIFY(saved);
+        QCOMPARE(saved->tasks.size(), 2);
+        QCOMPARE(saved->tasks.last().title, "Пресс");
+        QCOMPARE(saved->games.size(), 3);
+        QCOMPARE(saved->games[1].exe, "dota2.exe");
+        QVERIFY(saved->games[0].kind == GameKind::Casual);
+        QVERIFY(!saved->eyesBreakEnabled);
+        QCOMPARE(saved->syncToken, "t");
+    }
+
+    void healthShowsOnlyWhatArrived() {
+        QVERIFY(health::rows({}).isEmpty());
+        const auto rows = health::rows({{"sleep_min", 425}, {"spo2_avg", 97}});
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows[0].second, "97.0 %");
+        QCOMPARE(rows[1].second, "7 ч 05 мин");
+        const QJsonObject run{{"type", "running"}, {"start", 0}, {"end", 1800000}};
+        const QStringList lines = health::workouts({{"workouts", QJsonArray{run}}});
+        QVERIFY(lines[0].startsWith("Бег: ") && lines[0].endsWith("30 мин"));
+    }
+
+    void screenshotMainScreens() {
+        const QString path = qEnvironmentVariable("CM_SCREENSHOT");
+        if (path.isEmpty())
+            QSKIP("CM_SCREENSHOT is not set");
+        ui::applyTheme(*qApp);
+        auto db = Db::open(":memory:");
+        const Settings settings;
+        const QDate now = QDate::currentDate();
+        for (int i = 0; i < 12; ++i) {
+            const QString date = now.addDays(-i).toString(Qt::ISODate);
+            QVERIFY(days::saveNotes(*db, settings, date, QString::number(80 + i % 4 * 0.4), {}));
+            days::setStatus(*db, settings, date,
+                            i % 3 == 1 ? "skipped" : i % 5 == 4 ? "pending" : "done");
+        }
+        db->applyRemoteSteps({now.toString(Qt::ISODate), 6400, 1});
+        db->applyRemoteHealth(
+            {now.toString(Qt::ISODate),
+             QJsonObject{{"hr_avg", 68}, {"hr_min", 52}, {"hr_max", 131}, {"sleep_min", 425}}, 1});
+        CalendarPage calendar(*db, settings, {});
+        calendar.setAttribute(Qt::WA_StyledBackground);
+        calendar.resize(900, 760);
+        QVERIFY(calendar.grab().save(path + ".calendar.png"));
+        SettingsPage page({});
+        Settings shown = settings;
+        shown.games = {{"Minecraft.exe", GameKind::Casual, "Esc"}};
+        page.load(shown, true);
+        page.resize(900, 1250);
+        QVERIFY(page.grab().save(path + ".settings.png"));
     }
 
     // Saves a picture of the exercises screen when CM_SCREENSHOT is set.

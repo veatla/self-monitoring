@@ -25,8 +25,19 @@ public:
     void setGameRunning(bool running) { gameRunning_ = running; }
     bool overlayBusy() const { return exercises_.isActive() || rest_.isActive(); }
 
-    // Called after the eye breaks setting changed.
+    // Notifications for the tray and the main window.
     std::function<void(bool)> eyesBreakChanged;
+    std::function<void(const cm::Game &)> gameAdded;
+    std::function<void()> daysChanged;
+    std::function<void()> accountChanged;
+    // Registers the hotkeys from settings; returns the ones that were refused.
+    std::function<QStringList()> applyHotkeys;
+
+    // From the settings screen. Account fields and ignored apps are left as they are.
+    // Returns an error to show; the settings are saved either way.
+    QString saveSettings(cm::Settings edited);
+    // After the user edited a day.
+    void onDayEdited();
     void setEyesBreak(bool enabled);
     void addGame(const cm::Game &game);
     void ignoreExe(const QString &exe);
@@ -60,7 +71,6 @@ private:
     QWidget *createExercises();
     QWidget *createRest();
     void reloadExercises();
-    void onDayEdited();
     void tickRest();
 
     cm::Db &db_;

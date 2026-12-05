@@ -1,6 +1,9 @@
 #include "controller.h"
 #include "game_watch.h"
 #include "hotkeys.h"
+#include "ui/calendar_page.h"
+#include "ui/main_window.h"
+#include "ui/settings_page.h"
 #include "ui/theme.h"
 #include "win/autostart.h"
 #include "win/session.h"
@@ -30,6 +33,7 @@ int main(int argc, char *argv[]) {
     Controller controller(*db, cm::Settings::load(settingsPath), settingsPath);
 
     QMenu menu;
+    QAction *open = menu.addAction("Открыть");
     QAction *toggle = menu.addAction("Отдых для глаз");
     toggle->setCheckable(true);
     toggle->setChecked(controller.settings().eyesBreakEnabled);
@@ -44,7 +48,6 @@ int main(int argc, char *argv[]) {
     menu.addSeparator();
     QAction *quit = menu.addAction("Выход");
 
-    controller.eyesBreakChanged = [toggle](bool enabled) { toggle->setChecked(enabled); };
     QObject::connect(toggle, &QAction::toggled, &controller,
                      [&](bool enabled) { controller.setEyesBreak(enabled); });
     QObject::connect(exercises, &QAction::triggered, &controller,
@@ -86,15 +89,57 @@ int main(int argc, char *argv[]) {
     });
 
     Hotkeys hotkeys;
-    const cm::Settings &settings = controller.settings();
-    QStringList failed;
-    if (!hotkeys.add(settings.toggleHotkey, [toggle] { toggle->toggle(); }))
-        failed << settings.toggleHotkey;
-    if (!hotkeys.add(settings.emergencyHotkey, [&] { controller.emergencyClose(); }))
-        failed << settings.emergencyHotkey;
-    if (!failed.isEmpty())
-        tray.showMessage("control-myself", "Не удалось занять хоткеи: " + failed.join(", "),
+    controller.applyHotkeys = [&] {
+        hotkeys.clear();
+        const cm::Settings &settings = controller.settings();
+        QStringList refused;
+        if (!hotkeys.add(settings.toggleHotkey, [toggle] { toggle->toggle(); }))
+            refused << settings.toggleHotkey;
+        if (!hotkeys.add(settings.emergencyHotkey, [&] { controller.emergencyClose(); }))
+            refused << settings.emergencyHotkey;
+        return refused;
+    };
+    const QStringList refused = controller.applyHotkeys();
+    if (!refused.isEmpty())
+        tray.showMessage("control-myself", "Не удалось занять хоткеи: " + refused.join(", "),
                          QSystemTrayIcon::Warning);
+
+    auto *calendar = new CalendarPage(*db, controller.settings(), [&] { controller.onDayEdited(); });
+    auto *settingsPage = new SettingsPage({
+        .save =
+            [&](const cm::Settings &edited, bool launch) {
+                win::autostart::setEnabled(launch);
+                return controller.saveSettings(edited);
+            },
+        .previewRest = [&] { controller.showRest(); },
+        .syncNow = [&](auto done) { controller.syncNow(done); },
+        .logout = [&] { controller.logout(); },
+    });
+    MainWindow window(calendar, settingsPage, [&] { controller.showLogin(); });
+
+    const auto loadAccount = [&] {
+        settingsPage->load(controller.settings(), win::autostart::isEnabled());
+        window.setLoggedIn(controller.loggedIn());
+    };
+    loadAccount();
+    controller.accountChanged = loadAccount;
+    controller.daysChanged = [calendar] { calendar->reload(); };
+    controller.gameAdded = [settingsPage](const cm::Game &game) { settingsPage->putGame(game); };
+    controller.eyesBreakChanged = [toggle, settingsPage](bool enabled) {
+        toggle->setChecked(enabled);
+        settingsPage->setEyesBreak(enabled);
+    };
+    const auto openWindow = [&] {
+        calendar->reload();
+        window.open();
+    };
+    QObject::connect(open, &QAction::triggered, &window, openWindow);
+    QObject::connect(&tray, &QSystemTrayIcon::activated, &window,
+                     [openWindow](QSystemTrayIcon::ActivationReason reason) {
+                         if (reason == QSystemTrayIcon::Trigger
+                             || reason == QSystemTrayIcon::DoubleClick)
+                             openWindow();
+                     });
 
     win::autostart::refresh();
     controller.startSync();

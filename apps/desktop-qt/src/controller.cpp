@@ -55,6 +55,8 @@ void Controller::showLogin() {
                                            save();
                                            sync_.resetCursor();
                                            sync_.sync();
+                                           if (accountChanged)
+                                               accountChanged();
                                        }
                                        done(error);
                                    });
@@ -68,6 +70,8 @@ void Controller::showLogin() {
 void Controller::logout() {
     settings_.syncToken.clear();
     save();
+    if (accountChanged)
+        accountChanged();
 }
 
 void Controller::save() {
@@ -90,6 +94,27 @@ void Controller::addGame(const cm::Game &game) {
     });
     settings_.games.append(game);
     save();
+    if (gameAdded)
+        gameAdded(game);
+}
+
+QString Controller::saveSettings(cm::Settings edited) {
+    edited.serverUrl = settings_.serverUrl;
+    edited.syncUsername = settings_.syncUsername;
+    edited.syncToken = settings_.syncToken;
+    edited.ignoredExes = settings_.ignoredExes;
+    const bool eyesChanged = edited.eyesBreakEnabled != settings_.eyesBreakEnabled;
+    settings_ = std::move(edited);
+    const bool saved = settings_.save(settingsPath_);
+    if (eyesChanged && eyesBreakChanged)
+        eyesBreakChanged(settings_.eyesBreakEnabled);
+    const QStringList refused = applyHotkeys ? applyHotkeys() : QStringList();
+    reloadExercises();
+    if (!saved)
+        return "Не удалось записать файл настроек";
+    if (!refused.isEmpty())
+        return "Сохранено, но хоткей не принят: " + refused.join(", ");
+    return {};
 }
 
 void Controller::ignoreExe(const QString &exe) {
@@ -194,7 +219,7 @@ QWidget *Controller::createExercises() {
                                 .finished =
                                     [this] {
                                         finishExercises();
-                                        sync_.sync();
+                                        onDayEdited();
                                     }});
 
     auto *layout = new QVBoxLayout(page);
@@ -210,6 +235,8 @@ void Controller::reloadExercises() {
     for (QWidget *page : exercises_.contents())
         if (auto *form = static_cast<TodayForm *>(page->findChild<QWidget *>("today")))
             form->reload();
+    if (daysChanged)
+        daysChanged();
 }
 
 QWidget *Controller::createRest() {

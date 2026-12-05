@@ -1,5 +1,7 @@
 #include "hotkeys.h"
 
+#include "core/keys.h"
+
 #include <QCoreApplication>
 #include <QStringList>
 
@@ -10,8 +12,13 @@ Hotkeys::Hotkeys() {
 }
 
 Hotkeys::~Hotkeys() {
+    clear();
+}
+
+void Hotkeys::clear() {
     for (int id = 0; id < static_cast<int>(actions_.size()); ++id)
         UnregisterHotKey(nullptr, id);
+    actions_.clear();
 }
 
 bool Hotkeys::add(const QString &shortcut, std::function<void()> action) {
@@ -27,8 +34,8 @@ bool Hotkeys::add(const QString &shortcut, std::function<void()> action) {
             modifiers |= MOD_SHIFT;
         else if (p == "WIN")
             modifiers |= MOD_WIN;
-        else if (p.size() == 1 && p[0].unicode() < 128 && p[0].isLetterOrNumber())
-            key = p[0].unicode();
+        else if (const auto vk = cm::keyToVk(p))
+            key = *vk;
         else
             return false;
     }

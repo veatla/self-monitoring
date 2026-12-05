@@ -120,4 +120,22 @@ std::optional<DayRecord> finalize(Db &db, const Settings &settings, const QStrin
     return save(db, record);
 }
 
+std::optional<DayRecord> saveNotes(Db &db, const Settings &settings, const QString &date,
+                                   const QString &weight, const QString &comment,
+                                   QString *error) {
+    std::optional<double> parsed;
+    if (!parseWeight(weight, parsed, error))
+        return std::nullopt;
+    DayRecord record = buildRecord(date, db.day(date), settings);
+    record.weightKg = parsed;
+    record.comment = comment;
+    return save(db, record);
+}
+
+DayRecord setStatus(Db &db, const Settings &settings, const QString &date, const QString &status) {
+    DayRecord record = buildRecord(date, db.day(date), settings);
+    record.status = status;
+    return save(db, record);
+}
+
 } // namespace cm::days

@@ -34,4 +34,12 @@ std::optional<DayRecord> finalize(Db &db, const Settings &settings, const QStrin
                                   const std::optional<QString> &comment,
                                   QString *error = nullptr);
 
+
+// Weight and comment of any day, edited from the calendar. An empty weight clears it.
+std::optional<DayRecord> saveNotes(Db &db, const Settings &settings, const QString &date,
+                                   const QString &weight, const QString &comment,
+                                   QString *error = nullptr);
+// Manual status change from the calendar: `pending`, `done` or `skipped`.
+DayRecord setStatus(Db &db, const Settings &settings, const QString &date, const QString &status);
+
 } // namespace cm::days

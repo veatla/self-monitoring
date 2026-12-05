@@ -13,6 +13,8 @@ qt_add_library(cm-core STATIC
     src/core/days.h
     src/core/db.cpp
     src/core/db.h
+    src/core/health.cpp
+    src/core/health.h
     src/core/keys.cpp
     src/core/keys.h
     src/core/scheduler.cpp
@@ -35,6 +37,14 @@ qt_add_library(cm-sync STATIC
 target_link_libraries(cm-sync PUBLIC cm-core Qt6::Network Qt6::WebSockets)
 
 qt_add_library(cm-ui STATIC
+    src/ui/calendar_page.cpp
+    src/ui/calendar_page.h
+    src/ui/line_chart.cpp
+    src/ui/line_chart.h
+    src/ui/main_window.cpp
+    src/ui/main_window.h
+    src/ui/settings_page.cpp
+    src/ui/settings_page.h
     src/ui/dialogs.cpp
     src/ui/dialogs.h
     src/ui/login_dialog.cpp
