@@ -5,6 +5,8 @@ REPO=/root/Documents/self-monitoring
 BINARY=$REPO/server/target/release/control-myself-server
 DEST=/usr/local/bin/control-myself-server
 SERVICE=control-myself.service
+# ssh from CI starts a non-login shell, where cargo is not in PATH
+export PATH="$HOME/.cargo/bin:$PATH"
 
 cd "$REPO"
 

@@ -20,6 +20,26 @@ cargo run --release
 
 Сервер говорит только по HTTP. Пароли и токены идут открытым текстом, поэтому ставьте его за reverse proxy с HTTPS (nginx, Caddy).
 
+## Деплой
+
+`.github/workflows/build.yml`: push в `main` и PR - тесты и сборка; тег `v*` - GitHub release (APK) и деплой сервера: на VPS запускается `deploy-server.sh` (`git pull`, `cargo build --release`, перезапуск сервиса).
+
+На VPS один раз: сделать `git pull` в `/root/Documents/self-monitoring` и добавить публичный ключ CI в `/root/.ssh/authorized_keys`:
+
+```
+restrict,command="bash /root/Documents/self-monitoring/deploy-server.sh" ssh-ed25519 AAAA... github-actions
+```
+
+Секреты репозитория:
+
+- `VPS_HOST`, `VPS_USER` - адрес и пользователь (`root`)
+- `VPS_SSH_KEY` - приватный ключ CI
+- `VPS_KNOWN_HOSTS` - вывод `ssh-keyscan <VPS_HOST>`
+- `KEYSTORE_BASE64` - ключ подписи Android в base64
+- `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` - значения из `keystore.properties`
+
+Перед тегом нужно поднять `versionCode` в `apps/android/app/build.gradle.kts`.
+
 ## API
 
 Все тела JSON. Для `/api/sync` нужен заголовок `Authorization: Bearer <token>`.
