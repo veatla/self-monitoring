@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -145,13 +146,14 @@ private fun LockScreen(app: App, activity: FragmentActivity) {
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
   ) {
+    Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(40.dp), tint = Accent)
     Text(
       when (step) {
         Step.Create -> "Придумайте PIN-код для галереи"
         Step.Repeat -> "Повторите PIN-код"
         else -> "Введите PIN-код"
       },
-      style = MaterialTheme.typography.titleMedium,
+      style = MaterialTheme.typography.headlineSmall,
       textAlign = TextAlign.Center,
     )
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

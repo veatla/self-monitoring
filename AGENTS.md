@@ -14,7 +14,7 @@ control-myself: приложения для Windows и Android, которые �
 
 - Desktop: Tauri v2 (Rust, edition 2024), SvelteKit 2 + Svelte 5 (runes), adapter-static в режиме SPA, bun (workspace в корне).
 - Desktop UI: Tailwind v4 (`@tailwindcss/vite`) + shadcn-svelte (стиль mira, компоненты в `apps/desktop/src/lib/components/ui`, добавлять из `apps/desktop` через `bun x shadcn-svelte@latest add <имя>`), иконки `@lucide/svelte`. Тема только тёмная (`class="dark"` в `app.html`), цвета в `src/app.css`.
-- Android: Kotlin, Compose (Material 3), SQLite без Room, `org.json`, OkHttp, Coil, Media3, WorkManager, Health Connect. Тема только тёмная (`ui/Theme.kt`); `--background` совпадает с `app_background` в `res/values/colors.xml`.
+- Android: Kotlin, Compose (Material 3), SQLite без Room, `org.json`, OkHttp, Coil, Media3, WorkManager, Health Connect. Тема только тёмная (`ui/Theme.kt`: тёмно-зелёный фон, лаймовый акцент); `Background` совпадает с `app_background` в `res/values/colors.xml`. Дизайн у Android свой и не повторяет веб-интерфейс десктопа; общие компоненты (`ScreenTitle`, `Panel`, `Field`, `Stepper`, `ProgressRing`) в `ui/Theme.kt` и `ui/Components.kt`.
 
 ## Команды
 

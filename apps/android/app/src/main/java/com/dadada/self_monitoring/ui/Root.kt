@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -54,7 +55,7 @@ fun Root(app: App) {
     bottomBar = {
       // Hidden while typing so it does not ride on top of the keyboard.
       if (!typing) {
-        NavigationBar {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
           Tab.entries.forEach {
             NavigationBarItem(
               selected = tab == it,
