@@ -14,7 +14,6 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QSet>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -141,7 +140,7 @@ GalleryPage::GalleryPage(cm::media::Api &api, cm::media::Uploader &uploader,
     };
     uploader_.uploaded = [this] {
         if (started_ && !albumsView_)
-            refreshHead();
+            refresh();
     };
 
     render();
@@ -180,7 +179,7 @@ void GalleryPage::mediaChanged() {
     if (albumsView_)
         load(true);
     else
-        refreshHead();
+        refresh();
 }
 
 void GalleryPage::showEvent(QShowEvent *event) {
@@ -271,38 +270,53 @@ void GalleryPage::load(bool reset) {
     }
 }
 
-void GalleryPage::refreshHead() {
+void GalleryPage::refresh() {
     // Nothing loaded yet: a normal load is the same thing.
     if (!loaded_) {
         load(true);
         return;
     }
+    // Supersedes any request in flight and holds back scrolling until it is done.
+    ++generation_;
+    loading_ = true;
+    fetchLoaded({}, {});
+}
+
+// Reads pages from the top until the oldest file on screen is covered.
+void GalleryPage::fetchLoaded(const QJsonValue &before, QList<Item> collected) {
     const int mine = generation_;
     const QPointer<GalleryPage> self(this);
-    api_.list({}, album_, [self, mine](const cm::media::Page &page, const QString &error) {
-        if (!self || mine != self->generation_)
-            return;
-        if (!error.isEmpty()) {
-            self->error_->setText(error);
-            return;
-        }
-        QSet<QString> known;
-        for (const Item &item : std::as_const(self->items_))
-            known.insert(item.id);
-        bool added = false;
-        for (const Item &item : page.items) {
-            if (!known.contains(item.id)) {
-                self->items_.append(item);
-                added = true;
-            }
-        }
-        if (!added)
-            return;
-        std::stable_sort(self->items_.begin(), self->items_.end(),
-                         [](const Item &a, const Item &b) { return a.takenAt > b.takenAt; });
-        self->thumbs_.clear();
-        self->render();
-    });
+    api_.list(before, album_,
+              [self, mine, collected](const cm::media::Page &page, const QString &error) {
+                  if (!self || mine != self->generation_)
+                      return;
+                  if (!error.isEmpty()) {
+                      self->loading_ = false;
+                      self->error_->setText(error);
+                      self->render();
+                      return;
+                  }
+                  const QList<Item> all = collected + page.items;
+                  bool covered = self->items_.isEmpty() || !page.nextBefore.isObject();
+                  if (!covered && !all.isEmpty()) {
+                      const Item &oldest = self->items_.constLast();
+                      covered = all.constLast().takenAt < oldest.takenAt
+                          || std::any_of(all.cbegin(), all.cend(),
+                                         [&](const Item &i) { return i.id == oldest.id; });
+                  }
+                  if (!covered) {
+                      self->fetchLoaded(page.nextBefore, all);
+                      return;
+                  }
+                  self->items_ = all;
+                  self->nextBefore_ = page.nextBefore;
+                  self->loading_ = false;
+                  self->error_->clear();
+                  // Previews that failed before may exist by now.
+                  self->thumbs_.clear();
+                  self->render();
+                  QTimer::singleShot(50, self.data(), [self] { self->loadMoreIfNeeded(); });
+              });
 }
 
 void GalleryPage::loadMoreIfNeeded() {

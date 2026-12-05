@@ -23,6 +23,24 @@ data class MediaAlbums(val albums: List<MediaAlbum>, val next: String?)
 
 data class UploadTarget(val id: String, val uploadUrl: String, val thumbUploadUrl: String?)
 
+/**
+ * Reads pages from the top until [oldest], the last file already loaded, is covered, so files added
+ * and deleted elsewhere show up while the part already scrolled through stays.
+ */
+fun reloadLoaded(oldest: MediaItem?, fetch: (MediaCursor?) -> MediaPage): MediaPage {
+  val items = mutableListOf<MediaItem>()
+  var cursor: MediaCursor? = null
+  do {
+    val page = fetch(cursor)
+    items += page.items
+    cursor = page.next
+    val covered = oldest == null ||
+      items.any { it.id == oldest.id } ||
+      items.lastOrNull()?.let { it.takenAt < oldest.takenAt } == true
+  } while (cursor != null && !covered)
+  return MediaPage(items, cursor)
+}
+
 /** Gallery calls. The sync server owns the B2 keys and returns presigned URLs. */
 class MediaApi(private val settings: SettingsStore, private val server: Server) {
   private fun post(path: String, body: JSONObject): String {

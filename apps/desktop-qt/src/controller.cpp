@@ -19,7 +19,12 @@ Controller::Controller(cm::Db &db, cm::Settings settings, QString settingsPath)
       mediaApi_(settings_.serverUrl, [this] { return settings_.syncToken; }),
       uploader_(mediaApi_) {
     sync_.pulled = [this] { reloadExercises(); };
-    realtime_.connected = [this] { sync_.sync(); };
+    realtime_.connected = [this] {
+        sync_.sync();
+        // Files may have been added or deleted while the link was down.
+        if (mediaChanged)
+            mediaChanged();
+    };
     realtime_.event = [this](const QString &kind) {
         if (kind == "days" || kind == "all")
             sync_.sync();

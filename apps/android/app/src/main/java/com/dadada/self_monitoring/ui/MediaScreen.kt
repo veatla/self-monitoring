@@ -90,6 +90,8 @@ import com.dadada.self_monitoring.Upload
 import com.dadada.self_monitoring.data.MediaAlbum
 import com.dadada.self_monitoring.data.MediaCursor
 import com.dadada.self_monitoring.data.MediaItem
+import com.dadada.self_monitoring.data.MediaPage
+import com.dadada.self_monitoring.data.reloadLoaded
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -175,18 +177,22 @@ fun MediaScreen(app: App) {
     }
   }
 
-  /** Merges in the newest page, so the part already scrolled through stays. */
-  fun refreshHead() {
-    if (showAlbums) return load(true)
+  /** Re-reads everything loaded so far: files may have been added or deleted. */
+  fun refresh() {
+    if (showAlbums || !listing.loaded) return load(true)
+    // Supersedes any request in flight and holds back scrolling until it is done.
+    generation[0]++
     val mine = generation[0]
     val day = album
+    val oldest = listing.items.lastOrNull()
+    loading = true
     scope.launch {
-      var fresh = emptyList<MediaItem>()
-      val failure = attempt { fresh = app.media.list(null, day).items }
+      var fresh: MediaPage? = null
+      val failure = attempt { fresh = reloadLoaded(oldest) { app.media.list(it, day) } }
       if (mine != generation[0]) return@launch
+      fresh?.let { listing = listing.copy(items = it.items, nextItem = it.next) }
       error = failure
-      val known = listing.items.map { it.id }.toSet()
-      listing = listing.copy(items = (fresh.filterNot { it.id in known } + listing.items).sortedByDescending { it.takenAt })
+      loading = false
     }
   }
 
@@ -194,9 +200,9 @@ fun MediaScreen(app: App) {
     listing = Listing()
     load(true)
   }
-  LaunchedEffect(albumsView, album) { app.uploads.finished.collect { refreshHead() } }
+  LaunchedEffect(albumsView, album) { app.uploads.finished.collect { refresh() } }
   // A file was added or removed from another device.
-  LaunchedEffect(albumsView, album) { app.mediaChanged.collect { refreshHead() } }
+  LaunchedEffect(albumsView, album) { app.mediaChanged.collect { refresh() } }
 
   // Camera shots go to a private file that is deleted after the upload.
   var capturePath by rememberSaveable { mutableStateOf<String?>(null) }

@@ -41,8 +41,10 @@ private:
     // Switches the view or album and starts from the top.
     void show_(bool albums, const QString &day = {});
     void load(bool reset);
-    // Merges the newest page in, so the part already scrolled through stays.
-    void refreshHead();
+    // Re-reads everything loaded so far, so files added and deleted elsewhere show up
+    // while the part already scrolled through stays.
+    void refresh();
+    void fetchLoaded(const QJsonValue &before, QList<cm::media::Item> collected);
     void loadMoreIfNeeded();
     bool hasMore() const;
     void render();

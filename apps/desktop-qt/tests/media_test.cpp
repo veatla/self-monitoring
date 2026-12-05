@@ -1,4 +1,6 @@
 #include "media/media_api.h"
+#include "ui/gallery_page.h"
+#include "ui/tile_grid.h"
 #include "media/uploader.h"
 #include "media/video_thumb.h"
 
@@ -30,6 +32,8 @@ public:
     QList<Request> requests;
     QList<int> putStatuses; // consumed one per PUT, then 200
     bool silentPut = false;
+    // When set, the list answers with these files, two per page, instead of the fixed one.
+    std::optional<QStringList> files;
 
     FakeServer() {
         listen(QHostAddress::LocalHost);
@@ -77,6 +81,17 @@ private:
             body = toJson({{"id", "m1"},
                            {"upload_url", url() + "/put/file?sig=a%2Fb"},
                            {"thumb_upload_url", QJsonValue()}});
+        } else if (r.head.contains("/api/media/list") && files) {
+            const QJsonObject sent = QJsonDocument::fromJson(r.body).object();
+            const int from = sent["before"].toObject()["n"].toInt();
+            QJsonArray items;
+            for (const QString &id : files->mid(from, 2))
+                // The name is the capture time: `9` is newer than `8`.
+                items.append(QJsonObject{{"id", id}, {"taken_at", id.toLongLong() * 1000}});
+            const bool more = from + 2 < files->size();
+            const QJsonObject next{{"taken_at", 0}, {"n", from + 2}};
+            body = toJson({{"items", items},
+                           {"next_before", more ? QJsonValue(next) : QJsonValue()}});
         } else if (r.head.contains("/api/media/list")) {
             const QJsonObject item{{"id", "a"},
                                    {"kind", "video"},
@@ -101,6 +116,15 @@ QString writePhoto(const QTemporaryDir &dir, const QString &name) {
     if (file.open(QIODevice::WriteOnly))
         file.write("bytes");
     return file.fileName();
+}
+
+// Tiles on screen across all days.
+qsizetype shownTiles(const GalleryPage &page) {
+    qsizetype count = 0;
+    for (QWidget *grid : page.findChildren<QWidget *>("grid"))
+        if (!grid->isHidden())
+            count += static_cast<ui::TileGrid *>(grid)->count();
+    return count;
 }
 
 } // namespace
@@ -195,6 +219,28 @@ private slots:
         QVERIFY(uploader.uploads().isEmpty());
         QTest::qWait(100);
         QCOMPARE(server.requests.size(), 4);
+    }
+
+    void filesDeletedElsewhereDisappear() {
+        FakeServer server;
+        server.files = QStringList{"9", "8", "7", "6", "5"};
+        Api api(server.url(), [] { return QString("t"); });
+        Uploader uploader(api);
+        GalleryPage page(api, uploader, {});
+        page.resize(600, 600);
+        page.show();
+        QTRY_COMPARE(shownTiles(page), 5); // three pages
+        // Deleted on the phone: one on the first page and the oldest one.
+        server.files = QStringList{"9", "7", "6"};
+        page.mediaChanged();
+        QTRY_COMPARE(shownTiles(page), 3);
+        // Added elsewhere.
+        server.files = QStringList{"10", "9", "7", "6"};
+        page.mediaChanged();
+        QTRY_COMPARE(shownTiles(page), 4);
+        server.files = QStringList{};
+        page.mediaChanged();
+        QTRY_COMPARE(shownTiles(page), 0);
     }
 
     // Needs a real video: set CM_VIDEO to its path.
