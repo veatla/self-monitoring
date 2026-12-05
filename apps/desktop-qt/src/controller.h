@@ -2,6 +2,8 @@
 
 #include "core/days.h"
 #include "core/scheduler.h"
+#include "media/media_api.h"
+#include "media/uploader.h"
 #include "overlay.h"
 #include "sync/realtime.h"
 #include "sync/sync_client.h"
@@ -21,6 +23,8 @@ public:
 
     const cm::Settings &settings() const { return settings_; }
     cm::Db &db() { return db_; }
+    cm::media::Api &mediaApi() { return mediaApi_; }
+    cm::media::Uploader &uploader() { return uploader_; }
     cm::Reminders &reminders() { return reminders_; }
     void setGameRunning(bool running) { gameRunning_ = running; }
     bool overlayBusy() const { return exercises_.isActive() || rest_.isActive(); }
@@ -30,6 +34,7 @@ public:
     std::function<void(const cm::Game &)> gameAdded;
     std::function<void()> daysChanged;
     std::function<void()> accountChanged;
+    std::function<void()> mediaChanged;
     // Registers the hotkeys from settings; returns the ones that were refused.
     std::function<QStringList()> applyHotkeys;
 
@@ -84,6 +89,8 @@ private:
     int restLeft_ = 0;
     cm::sync::Client sync_;
     cm::sync::Realtime realtime_;
+    cm::media::Api mediaApi_;
+    cm::media::Uploader uploader_;
     std::unique_ptr<QWidget> pauseHint_;
     QPointer<QWidget> login_;
     QPointer<QWidget> gamePrompt_;

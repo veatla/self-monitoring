@@ -70,7 +70,7 @@ control-myself: приложения для Windows и Android, которые �
 - `src/win/` - WinAPI: процессы и простой, события входа/разблокировки (WTS), хук клавиши паузы (ставится только на время ожидания), автозапуск (реестр Run, то же имя `Self Monitoring`, что у Tauri), пауза медиа (через Windows PowerShell: в MinGW нет заголовков `Windows.Media.Control`).
 - Окна и логика живут на главном потоке. Кнопки внутри оверлея закрывают его, поэтому окна удаляются через `deleteLater`.
 - Главное окно (`ui/main_window.cpp`) открывается из трея и без входа показывает только кнопку входа: календарь (`calendar_page.cpp`, график `line_chart.cpp`) и настройки (`settings_page.cpp`). Экраны не зависят от `Controller`, связь через `std::function` в `main.cpp`. `ui_test` с `CM_SCREENSHOT` сохраняет и их снимки (`<путь>.calendar.png`, `<путь>.settings.png`).
-- Ещё только в `apps/desktop/`: галерея.
+- Галерея: `src/media/` - запросы к серверу (`media_api.cpp`), очередь загрузок в B2 по одной (`uploader.cpp`, живёт в `Controller`) и превью видео через `Qt Multimedia` (`video_thumb.cpp`); `ui/gallery_page.cpp`, `tile_grid.cpp` (рисует только видимые плитки), `thumbs.cpp` (кэш превью на диске, оригиналы на диск не пишутся) и `media_viewer.cpp` (фото и видеоплеер). `media_test` с `CM_VIDEO=<путь.mp4>` проверяет превью на настоящем видео.
 
 ## Статусы дней
 

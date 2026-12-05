@@ -1,6 +1,7 @@
 #include "main_window.h"
 
 #include "calendar_page.h"
+#include "gallery_page.h"
 #include "settings_page.h"
 
 #include <QLabel>
@@ -9,7 +10,8 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 
-MainWindow::MainWindow(CalendarPage *calendar, SettingsPage *settings, std::function<void()> login) {
+MainWindow::MainWindow(CalendarPage *calendar, GalleryPage *gallery, SettingsPage *settings,
+                       std::function<void()> login) {
     setWindowTitle("control-myself");
     resize(900, 700);
 
@@ -28,6 +30,7 @@ MainWindow::MainWindow(CalendarPage *calendar, SettingsPage *settings, std::func
 
     auto *tabs = new QTabWidget;
     tabs->addTab(calendar, "Календарь");
+    tabs->addTab(gallery, "Галерея");
     tabs->addTab(settings, "Настройки");
 
     stack_ = new QStackedWidget;

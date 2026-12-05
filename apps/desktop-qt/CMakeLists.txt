@@ -4,7 +4,7 @@ project(control-myself VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Network WebSockets Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Network WebSockets Multimedia MultimediaWidgets Test)
 qt_standard_project_setup()
 
 # Settings, storage, day rules and the scheduler: no UI, covered by tests.
@@ -27,6 +27,8 @@ target_link_libraries(cm-core PUBLIC Qt6::Core Qt6::Sql)
 
 # Sync with the server and its change notifications.
 qt_add_library(cm-sync STATIC
+    src/sync/http.cpp
+    src/sync/http.h
     src/sync/protocol.cpp
     src/sync/protocol.h
     src/sync/realtime.cpp
@@ -36,7 +38,26 @@ qt_add_library(cm-sync STATIC
 )
 target_link_libraries(cm-sync PUBLIC cm-core Qt6::Network Qt6::WebSockets)
 
+# Gallery requests, uploads and video previews.
+qt_add_library(cm-media STATIC
+    src/media/media_api.cpp
+    src/media/media_api.h
+    src/media/uploader.cpp
+    src/media/uploader.h
+    src/media/video_thumb.cpp
+    src/media/video_thumb.h
+)
+target_link_libraries(cm-media PUBLIC cm-sync Qt6::Gui Qt6::Multimedia)
+
 qt_add_library(cm-ui STATIC
+    src/ui/gallery_page.cpp
+    src/ui/gallery_page.h
+    src/ui/media_viewer.cpp
+    src/ui/media_viewer.h
+    src/ui/thumbs.cpp
+    src/ui/thumbs.h
+    src/ui/tile_grid.cpp
+    src/ui/tile_grid.h
     src/ui/calendar_page.cpp
     src/ui/calendar_page.h
     src/ui/line_chart.cpp
@@ -58,7 +79,7 @@ qt_add_library(cm-ui STATIC
     src/ui/today_form.cpp
     src/ui/today_form.h
 )
-target_link_libraries(cm-ui PUBLIC cm-core Qt6::Widgets)
+target_link_libraries(cm-ui PUBLIC cm-core cm-media Qt6::Widgets Qt6::MultimediaWidgets)
 
 qt_add_executable(control-myself WIN32
     src/main.cpp
@@ -85,7 +106,7 @@ target_compile_definitions(control-myself PRIVATE UNICODE _UNICODE)
 target_link_libraries(control-myself PRIVATE cm-ui cm-sync user32 wtsapi32)
 
 enable_testing()
-foreach(name core scheduler sync ui)
+foreach(name core scheduler sync media ui)
     qt_add_executable(${name}-test tests/${name}_test.cpp)
     target_link_libraries(${name}-test PRIVATE cm-ui cm-sync Qt6::Test)
     add_test(NAME ${name} COMMAND ${name}-test)

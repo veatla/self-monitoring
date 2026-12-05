@@ -1,6 +1,8 @@
 #include "core/health.h"
 #include "ui/calendar_page.h"
 #include "ui/dialogs.h"
+#include "ui/gallery_page.h"
+#include "ui/tile_grid.h"
 #include "ui/settings_page.h"
 #include "ui/login_dialog.h"
 #include "ui/theme.h"
@@ -9,6 +11,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QJsonArray>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QPushButton>
@@ -159,6 +162,39 @@ private slots:
         const QJsonObject run{{"type", "running"}, {"start", 0}, {"end", 1800000}};
         const QStringList lines = health::workouts({{"workouts", QJsonArray{run}}});
         QVERIFY(lines[0].startsWith("Бег: ") && lines[0].endsWith("30 мин"));
+    }
+
+    void galleryWithoutAccountShowsWhy() {
+        media::Api api("http://127.0.0.1:1", [] { return QString(); });
+        media::Uploader uploader(api);
+        GalleryPage page(api, uploader, {});
+        page.show();
+        bool explained = false;
+        for (QLabel *label : page.findChildren<QLabel *>("error"))
+            explained |= label->text() == "Войдите на сервер синхронизации";
+        QVERIFY(explained);
+        // A failed upload offers a retry and removal.
+        uploader.add({"missing.jpg"});
+        QTRY_VERIFY(page.findChild<QPushButton *>("retry"));
+        page.findChild<QPushButton *>("cancel")->click();
+        QVERIFY(uploader.uploads().isEmpty());
+    }
+
+    void tilesFillTheWidthAndReportClicks() {
+        ui::Thumbs thumbs({});
+        ui::TileGrid grid(thumbs, 110);
+        grid.resize(500, 10);
+        grid.setTiles({{{}, false, {}, {}, {}}, {{}, true, {}, {}, {}}, {{}, false, {}, {}, {}},
+                       {{}, false, {}, {}, {}}, {{}, false, {}, {}, {}}});
+        grid.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&grid));
+        // Four columns of 122 px fit, so the fifth tile starts a second row.
+        QVERIFY(grid.tileRect(4).top() > grid.tileRect(3).bottom());
+        QCOMPARE(grid.height(), grid.tileRect(4).bottom() + 1);
+        int clicked = -1;
+        grid.clicked = [&](int i) { clicked = i; };
+        QTest::mouseClick(&grid, Qt::LeftButton, {}, grid.tileRect(1).center());
+        QCOMPARE(clicked, 1);
     }
 
     void screenshotMainScreens() {

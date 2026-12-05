@@ -2,6 +2,7 @@
 #include "game_watch.h"
 #include "hotkeys.h"
 #include "ui/calendar_page.h"
+#include "ui/gallery_page.h"
 #include "ui/main_window.h"
 #include "ui/settings_page.h"
 #include "ui/theme.h"
@@ -11,6 +12,7 @@
 #include <QApplication>
 #include <QMenu>
 #include <QMessageBox>
+#include <QStandardPaths>
 #include <QStyle>
 #include <QSystemTrayIcon>
 
@@ -115,14 +117,21 @@ int main(int argc, char *argv[]) {
         .syncNow = [&](auto done) { controller.syncNow(done); },
         .logout = [&] { controller.logout(); },
     });
-    MainWindow window(calendar, settingsPage, [&] { controller.showLogin(); });
+    auto *gallery = new GalleryPage(
+        controller.mediaApi(), controller.uploader(),
+        QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbs");
+    MainWindow window(calendar, gallery, settingsPage, [&] { controller.showLogin(); });
 
     const auto loadAccount = [&] {
         settingsPage->load(controller.settings(), win::autostart::isEnabled());
         window.setLoggedIn(controller.loggedIn());
     };
     loadAccount();
-    controller.accountChanged = loadAccount;
+    controller.accountChanged = [&] {
+        loadAccount();
+        gallery->reset();
+    };
+    controller.mediaChanged = [gallery] { gallery->mediaChanged(); };
     controller.daysChanged = [calendar] { calendar->reload(); };
     controller.gameAdded = [settingsPage](const cm::Game &game) { settingsPage->putGame(game); };
     controller.eyesBreakChanged = [toggle, settingsPage](bool enabled) {

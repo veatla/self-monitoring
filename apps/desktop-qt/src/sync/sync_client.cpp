@@ -1,5 +1,6 @@
 #include "sync_client.h"
 
+#include "http.h"
 #include "protocol.h"
 
 #include <QJsonDocument>
@@ -24,30 +25,6 @@ QNetworkRequest jsonRequest(const QString &url, int timeoutMs) {
 
 QByteArray toBody(const QJsonObject &json) {
     return QJsonDocument(json).toJson(QJsonDocument::Compact);
-}
-
-QString describe(QNetworkReply *reply) {
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    switch (status) {
-    case 0:
-        return "Нет связи с сервером: " + reply->errorString();
-    case 401:
-        return "Неверный логин, пароль или токен";
-    case 403:
-        return "Регистрация на сервере отключена";
-    case 409:
-        return "Такой пользователь уже существует";
-    case 429: {
-        bool ok = false;
-        const qint64 secs = reply->rawHeader("retry-after").toLongLong(&ok);
-        if (ok)
-            return QString("Слишком много неудачных попыток входа, подождите %1 мин.")
-                .arg((secs + 59) / 60);
-        return "Слишком много неудачных попыток входа, попробуйте позже";
-    }
-    default:
-        return QString("Сервер ответил кодом %1").arg(status);
-    }
 }
 
 } // namespace

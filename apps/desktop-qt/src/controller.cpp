@@ -15,12 +15,16 @@ Controller::Controller(cm::Db &db, cm::Settings settings, QString settingsPath)
     : db_(db), settings_(std::move(settings)), settingsPath_(std::move(settingsPath)),
       exercises_([this] { return createExercises(); }), rest_([this] { return createRest(); }),
       sync_(db_, settings_.serverUrl, [this] { return settings_.syncToken; }),
-      realtime_(settings_.serverUrl, [this] { return settings_.syncToken; }) {
+      realtime_(settings_.serverUrl, [this] { return settings_.syncToken; }),
+      mediaApi_(settings_.serverUrl, [this] { return settings_.syncToken; }),
+      uploader_(mediaApi_) {
     sync_.pulled = [this] { reloadExercises(); };
     realtime_.connected = [this] { sync_.sync(); };
     realtime_.event = [this](const QString &kind) {
         if (kind == "days" || kind == "all")
             sync_.sync();
+        if ((kind == "media" || kind == "all") && mediaChanged)
+            mediaChanged();
     };
     restTick_.setInterval(1000);
     connect(&restTick_, &QTimer::timeout, this, [this] { tickRest(); });
@@ -50,6 +54,7 @@ void Controller::showLogin() {
                                    [this, name = c.username.trimmed(),
                                     done](const QString &token, const QString &error) {
                                        if (error.isEmpty()) {
+                                           uploader_.cancelAll();
                                            settings_.syncUsername = name;
                                            settings_.syncToken = token;
                                            save();
@@ -70,6 +75,7 @@ void Controller::showLogin() {
 void Controller::logout() {
     settings_.syncToken.clear();
     save();
+    uploader_.cancelAll();
     if (accountChanged)
         accountChanged();
 }
