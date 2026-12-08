@@ -3,6 +3,8 @@
 #include <QProcess>
 #include <QString>
 
+#include <windows.h>
+
 namespace win {
 namespace {
 
@@ -43,6 +45,21 @@ void pauseMedia() {
     });
     if (!process.startDetached())
         qWarning("cannot start powershell to pause media");
+}
+
+void pressMediaKey(MediaKey key) {
+    const WORD vk = key == MediaKey::Previous ? VK_MEDIA_PREV_TRACK
+                    : key == MediaKey::Next   ? VK_MEDIA_NEXT_TRACK
+                                              : VK_MEDIA_PLAY_PAUSE;
+    INPUT inputs[2] = {};
+    for (INPUT &input : inputs) {
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = vk;
+        input.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+    }
+    inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
+    if (SendInput(2, inputs, sizeof(INPUT)) != 2)
+        qWarning("cannot send the media key");
 }
 
 } // namespace win

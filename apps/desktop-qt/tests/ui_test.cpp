@@ -5,6 +5,7 @@
 #include "ui/tile_grid.h"
 #include "ui/settings_page.h"
 #include "ui/login_dialog.h"
+#include "ui/rest_view.h"
 #include "ui/theme.h"
 #include "ui/today_form.h"
 
@@ -71,6 +72,15 @@ private slots:
         weight->setText("81");
         form.reload();
         QCOMPARE(weight->text(), "81");
+    }
+
+    void restScreenControlsTheMusic() {
+        QList<win::MediaKey> pressed;
+        RestView view(false, {}, [&](win::MediaKey key) { pressed << key; });
+        for (const char *name : {"previous", "playPause", "next"})
+            view.findChild<QPushButton *>(name)->click();
+        QVERIFY(pressed
+                == (QList{win::MediaKey::Previous, win::MediaKey::PlayPause, win::MediaKey::Next}));
     }
 
     void gamePromptReportsTheAnswer() {
@@ -244,6 +254,14 @@ private slots:
         layout->addWidget(new TodayForm(*db, settings, {}), 0, Qt::AlignCenter);
         page.resize(800, 720);
         QVERIFY(page.grab().save(path));
+
+        QWidget rest;
+        rest.setObjectName("overlay");
+        rest.setAttribute(Qt::WA_StyledBackground);
+        auto *restLayout = new QVBoxLayout(&rest);
+        restLayout->addWidget(new RestView(false, {}, {}), 0, Qt::AlignCenter);
+        rest.resize(800, 720);
+        QVERIFY(rest.grab().save(path + ".rest.png"));
     }
 };
 

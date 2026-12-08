@@ -251,8 +251,9 @@ void Controller::reloadExercises() {
 }
 
 QWidget *Controller::createRest() {
-    auto *view = new RestView(gameRunning_,
-                              [this](std::optional<int> m) { snooze(cm::Kind::Rest, m); });
+    auto *view = new RestView(
+        gameRunning_, [this](std::optional<int> m) { snooze(cm::Kind::Rest, m); },
+        win::pressMediaKey);
     view->setSecondsLeft(restLeft_);
     return view;
 }
