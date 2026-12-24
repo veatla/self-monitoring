@@ -25,6 +25,18 @@ Source: "build\dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Icons]
 Name: "{userprograms}\control-myself"; Filename: "{app}\control-myself.exe"
 
+[Code]
+// The app sits in the tray and may ignore a polite request to close. A copy left
+// running would keep the old version alive and stop the new one from starting.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM control-myself.exe', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
+
 [Run]
 ; Without skipifsilent this also starts the app again after a silent update.
 Filename: "{app}\control-myself.exe"; Flags: nowait postinstall

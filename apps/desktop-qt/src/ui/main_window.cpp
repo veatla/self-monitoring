@@ -1,17 +1,19 @@
 #include "main_window.h"
 
 #include "calendar_page.h"
-#include "gallery_page.h"
+#include "gallery_gate.h"
 #include "settings_page.h"
 
+#include <QHideEvent>
 #include <QLabel>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
-MainWindow::MainWindow(CalendarPage *calendar, GalleryPage *gallery, SettingsPage *settings,
-                       std::function<void()> login) {
+MainWindow::MainWindow(CalendarPage *calendar, GalleryGate *gallery, SettingsPage *settings,
+                       std::function<void()> login)
+    : gallery_(gallery) {
     setWindowTitle("control-myself");
     resize(900, 700);
 
@@ -38,6 +40,13 @@ MainWindow::MainWindow(CalendarPage *calendar, GalleryPage *gallery, SettingsPag
     stack_->addWidget(tabs);
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(stack_);
+}
+
+void MainWindow::hideEvent(QHideEvent *event) {
+    QWidget::hideEvent(event);
+    // Spontaneous means minimized by the system, the window stays on the taskbar.
+    if (!event->spontaneous())
+        gallery_->lock();
 }
 
 void MainWindow::setLoggedIn(bool loggedIn) {

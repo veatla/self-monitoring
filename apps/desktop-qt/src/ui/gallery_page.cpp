@@ -173,6 +173,11 @@ void GalleryPage::reset() {
     }
 }
 
+void GalleryPage::closeViewer() {
+    if (viewer_)
+        viewer_->close();
+}
+
 void GalleryPage::mediaChanged() {
     if (!started_)
         return;

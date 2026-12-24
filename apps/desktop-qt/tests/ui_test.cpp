@@ -1,6 +1,7 @@
 #include "core/health.h"
 #include "ui/calendar_page.h"
 #include "ui/dialogs.h"
+#include "ui/gallery_gate.h"
 #include "ui/gallery_page.h"
 #include "ui/tile_grid.h"
 #include "ui/settings_page.h"
@@ -16,6 +17,7 @@
 #include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
 
@@ -188,6 +190,55 @@ private slots:
         QTRY_VERIFY(page.findChild<QPushButton *>("retry"));
         page.findChild<QPushButton *>("cancel")->click();
         QVERIFY(uploader.uploads().isEmpty());
+    }
+
+    void galleryAsksForThePin() {
+        QTemporaryDir dir;
+        media::GalleryLock lock(dir.filePath("lock.json"));
+        media::Api api("http://127.0.0.1:1", [] { return QString(); });
+        media::Uploader uploader(api);
+        auto *page = new GalleryPage(api, uploader, {});
+        GalleryGate gate(lock, page);
+        gate.resize(600, 400);
+        gate.show();
+        auto *pin = gate.findChild<QLineEdit *>("pin");
+        const auto enter = [pin](const char *digits) { QTest::keyClicks(pin, digits); };
+
+        enter("1234");
+        enter("1111"); // does not match
+        QVERIFY(!lock.hasPin());
+        enter("1234");
+        enter("1234");
+        QVERIFY(lock.hasPin());
+        QVERIFY(page->isVisible());
+
+        gate.lock();
+        QVERIFY(!page->isVisible());
+        const QString screenshot = qEnvironmentVariable("CM_SCREENSHOT");
+        if (!screenshot.isEmpty())
+            gate.grab().save(screenshot + ".lock.png");
+        enter("0000");
+        QVERIFY(!page->isVisible());
+        enter("1234");
+        QVERIFY(page->isVisible());
+    }
+
+    void wrongPinsHaveToWait() {
+        QTemporaryDir dir;
+        qint64 now = 1'000'000;
+        media::GalleryLock lock(dir.filePath("lock.json"), [&] { return now; });
+        using Result = media::GalleryLock::Result;
+        QVERIFY(lock.setPin("1234"));
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(lock.check("0000") == Result::Wrong);
+        QVERIFY(lock.check("0000") == Result::Wait);
+        QVERIFY(lock.check("1234") == Result::Wait);
+        QCOMPARE(lock.waitSecs(), 30);
+        now += 30'000;
+        QVERIFY(lock.check("1234") == Result::Ok);
+        QVERIFY(lock.check("0000") == Result::Wrong);
+        lock.clear();
+        QVERIFY(!lock.hasPin());
     }
 
     void tilesFillTheWidthAndReportClicks() {

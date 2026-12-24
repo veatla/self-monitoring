@@ -23,8 +23,8 @@ android {
         minSdk = 26 // Health Connect client requires API 26
         targetSdk = 37
         // The last Tauri build was 1355.
-        versionCode = 2003
-        versionName = "1.3.0"
+        versionCode = 2004
+        versionName = "1.3.1"
         manifestPlaceholders["usesCleartextTraffic"] = "false"
     }
 

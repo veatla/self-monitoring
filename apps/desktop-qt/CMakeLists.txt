@@ -45,6 +45,8 @@ target_link_libraries(cm-sync PUBLIC cm-core Qt6::Network Qt6::WebSockets)
 
 # Gallery requests, uploads and video previews.
 qt_add_library(cm-media STATIC
+    src/media/gallery_lock.cpp
+    src/media/gallery_lock.h
     src/media/media_api.cpp
     src/media/media_api.h
     src/media/uploader.cpp
@@ -65,6 +67,8 @@ target_include_directories(cm-update PUBLIC src)
 target_link_libraries(cm-update PUBLIC Qt6::Network)
 
 qt_add_library(cm-ui STATIC
+    src/ui/gallery_gate.cpp
+    src/ui/gallery_gate.h
     src/ui/gallery_page.cpp
     src/ui/gallery_page.h
     src/ui/media_viewer.cpp
@@ -113,6 +117,8 @@ qt_add_executable(control-myself WIN32
     src/win/media_pause.cpp
     src/win/media_pause.h
     src/win/session.cpp
+    src/win/single_instance.cpp
+    src/win/single_instance.h
     src/win/session.h
     src/win/system.cpp
     src/win/system.h

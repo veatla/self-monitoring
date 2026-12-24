@@ -30,6 +30,8 @@ public:
     void reset();
     // A file was added or removed, here or on another device.
     void mediaChanged();
+    // The viewer is a window of its own, so hiding the page does not hide it.
+    void closeViewer();
 
 protected:
     void showEvent(QShowEvent *event) override;

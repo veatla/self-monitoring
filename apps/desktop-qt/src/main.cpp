@@ -2,6 +2,7 @@
 #include "game_watch.h"
 #include "hotkeys.h"
 #include "ui/calendar_page.h"
+#include "ui/gallery_gate.h"
 #include "ui/gallery_page.h"
 #include "ui/main_window.h"
 #include "ui/settings_page.h"
@@ -9,6 +10,7 @@
 #include "update/auto_update.h"
 #include "win/autostart.h"
 #include "win/session.h"
+#include "win/single_instance.h"
 
 #include <QApplication>
 #include <QMenu>
@@ -20,6 +22,9 @@
 #include <algorithm>
 
 int main(int argc, char *argv[]) {
+    // A second copy would fight the first one for the hotkeys and the overlays.
+    if (!win::claimSingleInstance())
+        return 0;
     QApplication app(argc, argv);
     app.setApplicationName("control-myself");
     app.setApplicationVersion(CM_VERSION);
@@ -124,7 +129,9 @@ int main(int argc, char *argv[]) {
     auto *gallery = new GalleryPage(
         controller.mediaApi(), controller.uploader(),
         QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbs");
-    MainWindow window(calendar, gallery, settingsPage, [&] { controller.showLogin(); });
+    cm::media::GalleryLock galleryLock(dataDir + "/gallery_lock.json");
+    auto *galleryGate = new GalleryGate(galleryLock, gallery);
+    MainWindow window(calendar, galleryGate, settingsPage, [&] { controller.showLogin(); });
 
     const auto loadAccount = [&] {
         settingsPage->load(controller.settings(), win::autostart::isEnabled());
@@ -132,6 +139,11 @@ int main(int argc, char *argv[]) {
     };
     loadAccount();
     controller.accountChanged = [&] {
+        // Logging out is how a forgotten PIN is reset.
+        if (!controller.loggedIn()) {
+            galleryLock.clear();
+            galleryGate->lock();
+        }
         loadAccount();
         gallery->reset();
     };
