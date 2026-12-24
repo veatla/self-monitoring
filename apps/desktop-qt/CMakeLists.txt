@@ -7,6 +7,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Network WebSockets Multimedia MultimediaWidgets Test)
 qt_standard_project_setup()
 
+# Release builds get the version from the git tag.
+if(NOT CM_VERSION)
+    set(CM_VERSION ${PROJECT_VERSION})
+endif()
+
 # Settings, storage, day rules and the scheduler: no UI, covered by tests.
 qt_add_library(cm-core STATIC
     src/core/days.cpp
@@ -48,6 +53,16 @@ qt_add_library(cm-media STATIC
     src/media/video_thumb.h
 )
 target_link_libraries(cm-media PUBLIC cm-sync Qt6::Gui Qt6::Multimedia)
+
+# Self-update from GitHub Releases.
+qt_add_library(cm-update STATIC
+    src/update/auto_update.cpp
+    src/update/auto_update.h
+    src/update/updater.cpp
+    src/update/updater.h
+)
+target_include_directories(cm-update PUBLIC src)
+target_link_libraries(cm-update PUBLIC Qt6::Network)
 
 qt_add_library(cm-ui STATIC
     src/ui/gallery_page.cpp
@@ -102,12 +117,12 @@ qt_add_executable(control-myself WIN32
     src/win/system.cpp
     src/win/system.h
 )
-target_compile_definitions(control-myself PRIVATE UNICODE _UNICODE)
-target_link_libraries(control-myself PRIVATE cm-ui cm-sync user32 wtsapi32)
+target_compile_definitions(control-myself PRIVATE UNICODE _UNICODE CM_VERSION="${CM_VERSION}")
+target_link_libraries(control-myself PRIVATE cm-ui cm-sync cm-update user32 wtsapi32)
 
 enable_testing()
-foreach(name core scheduler sync media ui)
+foreach(name core scheduler sync media ui update)
     qt_add_executable(${name}-test tests/${name}_test.cpp)
-    target_link_libraries(${name}-test PRIVATE cm-ui cm-sync Qt6::Test)
+    target_link_libraries(${name}-test PRIVATE cm-ui cm-sync cm-update Qt6::Test)
     add_test(NAME ${name} COMMAND ${name}-test)
 endforeach()

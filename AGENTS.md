@@ -72,6 +72,14 @@ control-myself: приложения для Windows и Android, которые �
 - Главное окно (`ui/main_window.cpp`) открывается из трея и без входа показывает только кнопку входа: календарь (`calendar_page.cpp`, график `line_chart.cpp`) и настройки (`settings_page.cpp`). Экраны не зависят от `Controller`, связь через `std::function` в `main.cpp`. `ui_test` с `CM_SCREENSHOT` сохраняет и их снимки (`<путь>.calendar.png`, `<путь>.settings.png`; экран отдыха - `<путь>.rest.png`).
 - Галерея: `src/media/` - запросы к серверу (`media_api.cpp`), очередь загрузок в B2 по одной (`uploader.cpp`, живёт в `Controller`) и превью видео через `Qt Multimedia` (`video_thumb.cpp`); `ui/gallery_page.cpp`, `tile_grid.cpp` (рисует только видимые плитки), `thumbs.cpp` (кэш превью на диске, оригиналы на диск не пишутся) и `media_viewer.cpp` (фото и видеоплеер). `media_test` с `CM_VIDEO=<путь.mp4>` проверяет превью на настоящем видео.
 
+## Автообновление
+
+- Qt и Android при запуске процесса читают `releases/latest` репозитория `veatla/self-monitoring`, берут файл `.exe` / `.apk`, проверяют SHA-256 из поля `digest` и устанавливают. Tauri-версия не обновляется.
+- Пока приложение запущено, о новых релизах сообщает сервер: `server/src/releases.rs` раз в 10 минут спрашивает GitHub и через WebSocket шлёт `release:<версия>` (`hub.rs`). Клиент идёт в GitHub, только если версия новее его собственной и ещё не скачана. Нужен вход в аккаунт (без него WebSocket нет), на Android - приложение на экране.
+- Релиз делается тегом `vX.Y.Z` (`.github/workflows/build.yml`): `versionName` в Android должен совпадать с тегом, `versionCode` - расти; версия Qt берётся из тега (`CM_VERSION`).
+- Qt: `src/update/` (`updater.cpp` - проверка и скачивание, `auto_update.cpp` - когда ставить). Обновляется только установленная копия (рядом есть `unins000.exe`), сборка из `build/` себя не трогает. Установщик - Inno Setup (`installer.iss`, `package.ps1 -Version x.y.z`), ставит в `%LOCALAPPDATA%\Programs\control-myself` без прав администратора и после тихой установки запускает приложение.
+- Android: `Updater.kt` и `data/Update.kt`; debug-сборка не обновляется (другая подпись).
+
 ## Статусы дней
 
 - `done` - все упражнения отмечены и нажато «Готово».

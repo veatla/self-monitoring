@@ -12,7 +12,7 @@ cargo run --release
 
 - `BIND` - адрес, по умолчанию `127.0.0.1:8787`
 - `DATABASE_PATH` - файл SQLite, по умолчанию `control-myself-server.db`
-- `ALLOW_REGISTRATION` - `false` закрывает регистрацию после создания своего аккаунта
+- `ALLOW_REGISTRATION` - регистрация по умолчанию закрыта; `true` открывает её, чтобы создать аккаунт (после этого переменную убрать и перезапустить сервер)
 - Галерея (Backblaze B2, S3 API). Без этих переменных эндпоинты `/api/media/*` отвечают 503:
   - `B2_ENDPOINT` - например `https://s3.us-west-004.backblazeb2.com`
   - `B2_BUCKET`, `B2_KEY_ID`, `B2_APP_KEY`
@@ -22,7 +22,7 @@ cargo run --release
 
 ## Деплой
 
-`.github/workflows/build.yml`: push в `main` и PR - тесты и сборка; тег `v*` - GitHub release (APK) и деплой сервера: на VPS запускается `deploy-server.sh` (`git pull`, `cargo build --release`, перезапуск сервиса).
+`.github/workflows/build.yml`: push в `main` и PR - тесты и сборка; тег `v*` - GitHub release (APK и установщик Windows) и деплой сервера: на VPS запускается `deploy-server.sh` (`git pull`, `cargo build --release`, перезапуск сервиса).
 
 На VPS один раз: сделать `git pull` в `/root/Documents/self-monitoring` и добавить публичный ключ CI в `/root/.ssh/authorized_keys`:
 
@@ -38,18 +38,19 @@ restrict,command="bash /root/Documents/self-monitoring/deploy-server.sh" ssh-ed2
 - `KEYSTORE_BASE64` - ключ подписи Android в base64
 - `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` - значения из `keystore.properties`
 
-Перед тегом нужно поднять `versionCode` в `apps/android/app/build.gradle.kts`.
+Перед тегом нужно поднять `versionCode` и `versionName` в `apps/android/app/build.gradle.kts`; `versionName` должен совпадать с тегом без `v`. Версию Windows-приложения CI берёт из тега. Приложения обновляются из этих релизов.
 
 ## API
 
-Все тела JSON. Для `/api/sync` нужен заголовок `Authorization: Bearer <token>`.
+Все тела JSON. Для `/api/sync` и `/api/logout` нужен заголовок `Authorization: Bearer <token>`.
 
 - `POST /api/register` `{username, password}` -> `{token}`. Логин 3-32 символа, пароль от 8. 409 - логин занят, 403 - регистрация закрыта.
 - `POST /api/login` `{username, password}` -> `{token}`. 401 - неверные данные. После 5 неудачных попыток подряд для логина вход блокируется на 30 секунд, каждая следующая ошибка удваивает блокировку (до часа): 429 с заголовком `Retry-After` (секунды), даже если пароль верный. Успешный вход сбрасывает счётчик. Уже выданные токены продолжают работать.
+- `POST /api/logout` -> 204. Отзывает токен из заголовка; остальные токены пользователя продолжают работать. Токены бессрочные, в базе лежат только их SHA-256. Отозвать все: `DELETE FROM tokens` в базе сервера.
 - `POST /api/sync` `{cursor, days: [Day], steps: [Steps], health: [Health]}` -> `{cursor, days, steps, health}`.
   Сервер сохраняет присланные документы, если их `updated_at` новее сохранённых, и возвращает всё, что изменилось после `cursor`. Новый `cursor` клиент сохраняет для следующего запроса (первый раз 0).
 
-- `GET /api/ws` (WebSocket, заголовок `Authorization: Bearer <token>`) - уведомления об изменениях в реальном времени. Сервер шлёт текстовые сообщения `days` (кто-то записал дни или шаги через `/api/sync`), `media` (файл добавлен или удалён) и `all` (клиент отстал и пропустил сообщения); данные клиент забирает обычными запросами. Каждые 25 секунд сервер шлёт ping. За reverse proxy нужна передача заголовков `Upgrade`/`Connection` и таймаут чтения больше 25 секунд.
+- `GET /api/ws` (WebSocket, заголовок `Authorization: Bearer <token>`) - уведомления об изменениях в реальном времени. Сервер шлёт текстовые сообщения `days` (кто-то записал дни или шаги через `/api/sync`), `media` (файл добавлен или удалён) и `all` (клиент отстал и пропустил сообщения); данные клиент забирает обычными запросами. Ещё приходит `release:<версия>` - последний релиз приложений, при подключении и когда появился новый (сервер спрашивает GitHub раз в 10 минут). Каждые 25 секунд сервер шлёт ping. За reverse proxy нужна передача заголовков `Upgrade`/`Connection` и таймаут чтения больше 25 секунд.
 
 Документы:
 

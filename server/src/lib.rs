@@ -11,9 +11,11 @@ use axum::{Json, Router};
 use rand::Rng;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
 mod hub;
+pub mod releases;
 mod limiter;
 mod media;
 pub mod s3;
@@ -82,6 +84,7 @@ impl AppState {
             CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO counter (id, value) VALUES (1, 0);",
         )?;
+        hash_stored_tokens(&conn)?;
         Ok(Arc::new(Self { conn: Mutex::new(conn), allow_registration, s3, thumb_secret, gate: tokio::sync::Semaphore::new(2), hub: hub::Hub::default(), logins: limiter::LoginLimiter::default() }))
     }
 }
@@ -90,6 +93,7 @@ pub fn router(state: Shared) -> Router {
     Router::new()
         .route("/api/register", post(register))
         .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
         .route("/api/sync", post(sync))
         .route("/api/ws", axum::routing::get(hub::ws))
         .route("/api/media/init", post(media::init))
@@ -117,9 +121,31 @@ fn new_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Only the hash of a token is stored, so a copy of the database does not give
+/// access to the accounts. Tokens are 256 random bits: a fast hash is enough.
+fn token_hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Replaces tokens that older versions stored as is, so devices stay logged in.
+/// Runs once: the mark in `meta` is written in the same transaction.
+fn hash_stored_tokens(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('tokens_hashed', '1')", [])? == 1 {
+        let tokens: Vec<String> = tx
+            .prepare("SELECT token FROM tokens")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for token in tokens {
+            tx.execute("UPDATE tokens SET token = ?2 WHERE token = ?1", params![token, token_hash(&token)])?;
+        }
+    }
+    tx.commit()
+}
+
 fn issue_token(conn: &Connection, user_id: i64) -> Result<String, StatusCode> {
     let token = new_token();
-    conn.execute("INSERT INTO tokens (token, user_id) VALUES (?1, ?2)", params![token, user_id])
+    conn.execute("INSERT INTO tokens (token, user_id) VALUES (?1, ?2)", params![token_hash(&token), user_id])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(token)
 }
@@ -164,9 +190,10 @@ static DUMMY_HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 
 async fn login(State(st): State<Shared>, Json(c): Json<Credentials>) -> Response {
     let username = c.username.trim();
-    // NOCASE in SQLite folds only ASCII, the limiter key folds everything, so
-    // changing letter case does not get extra attempts.
-    let name = username.to_lowercase();
+    // The limiter key folds case exactly like NOCASE in SQLite (ASCII only).
+    // Folding more would give two accounts one key, and logging into one of them
+    // would reset the guessing counter of the other.
+    let name = username.to_ascii_lowercase();
     if let Err(wait) = st.logins.begin(&name) {
         let secs = wait.as_secs().max(1).to_string();
         return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, secs)]).into_response();
@@ -201,6 +228,17 @@ async fn login(State(st): State<Shared>, Json(c): Json<Credentials>) -> Response
         Ok(token) => Json(TokenResponse { token }).into_response(),
         Err(s) => s.into_response(),
     }
+}
+
+/// Revokes the token the request was made with.
+async fn logout(State(st): State<Shared>, headers: HeaderMap) -> Result<StatusCode, StatusCode> {
+    let token = bearer(&headers)?;
+    st.conn
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM tokens WHERE token = ?1", params![token_hash(token)])
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -258,13 +296,17 @@ fn valid_date(d: &str) -> bool {
         && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
 }
 
-fn user_from_token(conn: &Connection, headers: &HeaderMap) -> Result<i64, StatusCode> {
-    let token = headers
+fn bearer(headers: &HeaderMap) -> Result<&str, StatusCode> {
+    headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    conn.query_row("SELECT user_id FROM tokens WHERE token = ?1", params![token], |r| r.get(0))
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+fn user_from_token(conn: &Connection, headers: &HeaderMap) -> Result<i64, StatusCode> {
+    let token = bearer(headers)?;
+    conn.query_row("SELECT user_id FROM tokens WHERE token = ?1", params![token_hash(token)], |r| r.get(0))
         .optional()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::UNAUTHORIZED)
@@ -495,6 +537,53 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call(&app(true), "/api/register", None, creds("alice", "short")).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn logout_revokes_only_its_own_token() {
+        let app = app(true);
+        let (_, a) = call(&app, "/api/register", None, creds("alice", "password1")).await;
+        let (_, b) = call(&app, "/api/login", None, creds("alice", "password1")).await;
+        let pull = serde_json::json!({"cursor": 0});
+
+        let (s, _) = call(&app, "/api/logout", a["token"].as_str(), serde_json::json!({})).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _) = call(&app, "/api/sync", a["token"].as_str(), pull.clone()).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, _) = call(&app, "/api/sync", b["token"].as_str(), pull).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+
+    #[test]
+    fn plain_tokens_of_older_versions_are_hashed_once() {
+        let st = AppState::new(Connection::open_in_memory().unwrap(), true).unwrap();
+        let conn = st.conn.lock().unwrap();
+        // As left by a version that stored tokens as is.
+        conn.execute_batch("DELETE FROM meta WHERE key = 'tokens_hashed'; INSERT INTO users VALUES (7, 'old', 'x'); INSERT INTO tokens VALUES ('plain', 7);").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer plain".parse().unwrap());
+
+        for _ in 0..2 {
+            hash_stored_tokens(&conn).unwrap();
+            assert_eq!(user_from_token(&conn, &headers), Ok(7));
+        }
+        let stored: String = conn.query_row("SELECT token FROM tokens", [], |r| r.get(0)).unwrap();
+        assert_eq!(stored, token_hash("plain"));
+    }
+
+    #[tokio::test]
+    async fn a_lookalike_account_does_not_reset_the_lockout() {
+        let app = app(true);
+        call(&app, "/api/register", None, creds("mike", "password1")).await;
+        // U+212A KELVIN SIGN: Unicode lowercases it to 'k', SQLite NOCASE does not.
+        let (s, _) = call(&app, "/api/register", None, creds("mi\u{212A}e", "password2")).await;
+        assert_eq!(s, StatusCode::OK);
+        for _ in 0..5 {
+            call(&app, "/api/login", None, creds("mike", "wrong-pass")).await;
+            call(&app, "/api/login", None, creds("mi\u{212A}e", "password2")).await;
+        }
+        let (s, _) = call(&app, "/api/login", None, creds("mike", "wrong-pass")).await;
+        assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]

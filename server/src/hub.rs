@@ -2,6 +2,9 @@
 //! `/api/ws`; when any device of the same user writes data, the server sends a
 //! short text message (`days`, `media` or `all`) and the client then pulls the
 //! actual data through the regular endpoints.
+//!
+//! Every device also gets `release:<version>` for the latest app release, on
+//! connect and when a new one appears, so running apps can update themselves.
 
 use crate::{Shared, user_from_token};
 use axum::extract::State;
@@ -11,7 +14,7 @@ use axum::response::Response;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 pub const DAYS: &str = "days";
 pub const MEDIA: &str = "media";
@@ -22,11 +25,30 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 #[derive(Default)]
 pub struct Hub {
     channels: Mutex<HashMap<i64, broadcast::Sender<&'static str>>>,
+    /// Version of the latest app release, the same for all users.
+    release: watch::Sender<Option<String>>,
 }
 
 impl Hub {
     pub fn subscribe(&self, user: i64) -> broadcast::Receiver<&'static str> {
         self.channels.lock().unwrap().entry(user).or_insert_with(|| broadcast::channel(16).0).subscribe()
+    }
+
+    pub fn releases(&self) -> watch::Receiver<Option<String>> {
+        let mut rx = self.release.subscribe();
+        // So a new connection is told about the release already known.
+        rx.mark_changed();
+        rx
+    }
+
+    pub fn set_release(&self, version: String) {
+        self.release.send_if_modified(|current| {
+            let changed = current.as_ref() != Some(&version);
+            if changed {
+                *current = Some(version);
+            }
+            changed
+        });
     }
 
     pub fn notify(&self, user: i64, event: &'static str) {
@@ -42,10 +64,11 @@ pub async fn ws(State(st): State<Shared>, headers: HeaderMap, upgrade: WebSocket
     let user = user_from_token(&st.conn.lock().unwrap(), &headers)?;
     let rx = st.hub.subscribe(user);
     eprintln!("ws: user {user} connected");
-    Ok(upgrade.on_upgrade(move |socket| pump(socket, rx)))
+    let releases = st.hub.releases();
+    Ok(upgrade.on_upgrade(move |socket| pump(socket, rx, releases)))
 }
 
-async fn pump(mut socket: WebSocket, mut rx: broadcast::Receiver<&'static str>) {
+async fn pump(mut socket: WebSocket, mut rx: broadcast::Receiver<&'static str>, mut releases: watch::Receiver<Option<String>>) {
     let mut ping = tokio::time::interval(PING_EVERY);
     loop {
         let out = tokio::select! {
@@ -53,6 +76,10 @@ async fn pump(mut socket: WebSocket, mut rx: broadcast::Receiver<&'static str>) 
                 Ok(e) => Message::text(e),
                 Err(broadcast::error::RecvError::Lagged(_)) => Message::text(ALL),
                 Err(broadcast::error::RecvError::Closed) => break,
+            },
+            Ok(()) = releases.changed() => match releases.borrow_and_update().as_deref() {
+                Some(version) => Message::text(format!("release:{version}")),
+                None => continue,
             },
             _ = ping.tick() => Message::Ping(Default::default()),
             incoming = socket.recv() => match incoming {
@@ -79,5 +106,23 @@ mod tests {
         assert_eq!(mine.recv().await.unwrap(), DAYS);
         assert!(other.try_recv().is_err());
         hub.notify(3, MEDIA); // no subscribers: must not panic
+    }
+
+    #[tokio::test]
+    async fn release_is_announced_to_new_and_open_connections() {
+        let hub = Hub::default();
+        let mut early = hub.releases();
+        early.changed().await.unwrap();
+        assert_eq!(*early.borrow_and_update(), None);
+
+        hub.set_release("1.3.0".into());
+        early.changed().await.unwrap();
+        assert_eq!(early.borrow_and_update().as_deref(), Some("1.3.0"));
+        hub.set_release("1.3.0".into());
+        assert!(!early.has_changed().unwrap());
+
+        let mut late = hub.releases();
+        late.changed().await.unwrap();
+        assert_eq!(late.borrow().as_deref(), Some("1.3.0"));
     }
 }

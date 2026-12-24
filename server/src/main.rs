@@ -1,5 +1,5 @@
 use control_myself_server::s3::S3Config;
-use control_myself_server::{AppState, router};
+use control_myself_server::{AppState, releases, router};
 use rusqlite::Connection;
 
 #[tokio::main]
@@ -7,13 +7,15 @@ async fn main() {
     rustls::crypto::ring::default_provider().install_default().ok();
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "control-myself-server.db".into());
     let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
-    let allow_registration = std::env::var("ALLOW_REGISTRATION").map(|v| v != "false").unwrap_or(true);
+    let allow_registration = std::env::var("ALLOW_REGISTRATION").is_ok_and(|v| v == "true");
     let cert_file = std::env::var("CERT_FILE").ok();
     let key_file = std::env::var("KEY_FILE").ok();
 
     let conn = Connection::open(&db_path).expect("cannot open database");
     let s3 = S3Config::from_env();
     let state = AppState::with_storage(conn, allow_registration, s3.clone()).expect("cannot initialize database");
+
+    tokio::spawn(releases::watch(state.clone()));
 
     let media = if s3.is_some() { "on" } else { "off" };
 

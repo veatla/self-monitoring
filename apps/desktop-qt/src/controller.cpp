@@ -30,6 +30,8 @@ Controller::Controller(cm::Db &db, cm::Settings settings, QString settingsPath)
             sync_.sync();
         if ((kind == "media" || kind == "all") && mediaChanged)
             mediaChanged();
+        if (kind.startsWith("release:") && releaseAnnounced)
+            releaseAnnounced(kind.mid(8));
     };
     restTick_.setInterval(1000);
     connect(&restTick_, &QTimer::timeout, this, [this] { tickRest(); });
@@ -78,6 +80,7 @@ void Controller::showLogin() {
 }
 
 void Controller::logout() {
+    sync_.revoke(settings_.syncToken);
     settings_.syncToken.clear();
     save();
     uploader_.cancelAll();

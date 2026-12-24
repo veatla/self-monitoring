@@ -9,6 +9,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.health.connect.client.PermissionController
@@ -17,13 +20,18 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.dadada.self_monitoring.ui.AppTheme
 import com.dadada.self_monitoring.ui.Root
+import com.dadada.self_monitoring.ui.UpdatePermissionDialog
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.io.File
 
 // A FragmentActivity because the fingerprint prompt needs one.
 class MainActivity : FragmentActivity() {
+  private var askingToInstall by mutableStateOf(false)
+
   private val requestHealth =
     registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
       // Each metric is optional, so any granted permission is enough to start reading.
@@ -49,7 +57,42 @@ class MainActivity : FragmentActivity() {
         app.revision.map { app.settings.load().syncToken }.distinctUntilChanged().collectLatest { app.stayInSync() }
       }
     }
-    setContent { AppTheme { Root(app) } }
+    app.updater.start()
+    // Only while on screen: Android does not let a background app open the installer.
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        app.updater.apk.filterNotNull().collect(::offerUpdate)
+      }
+    }
+    setContent {
+      AppTheme {
+        Root(app)
+        if (askingToInstall) {
+          UpdatePermissionDialog(
+            onAllow = {
+              askingToInstall = false
+              startActivity(app.updater.permissionIntent())
+            },
+            onDismiss = {
+              askingToInstall = false
+              app.updater.offered = true
+            },
+          )
+        }
+      }
+    }
+  }
+
+  private fun offerUpdate(apk: File) {
+    if (app.updater.offered) return
+    // Installing restarts the app, which would drop the queued uploads.
+    if (app.uploads.items.value.any { it.error == null }) return
+    if (!app.updater.canInstall()) {
+      askingToInstall = true
+      return
+    }
+    app.updater.offered = true
+    startActivity(app.updater.installIntent(apk))
   }
 
   override fun onResume() {

@@ -38,6 +38,12 @@ jobs:
 
       - run: chmod +x gradlew
 
+      # The app compares versionName with the tag; a mismatch would offer the same
+      # update again and again.
+      - name: Check that versionName matches the tag
+        if: github.ref_type == 'tag'
+        run: grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+
       - run: ./gradlew testDebugUnitTest
 
       - name: Build debug APK
@@ -69,9 +75,51 @@ jobs:
           path: apps/android/control-myself-*.apk
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop-qt
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.12.1
+          arch: win64_mingw
+          modules: qtwebsockets qtmultimedia
+          tools: tools_mingw1510,qt.tools.win64_mingw1510
+          cache: true
+
+      - name: Build and test
+        run: |
+          $mingw = "$env:IQTA_TOOLS/mingw1510_64/bin"
+          $env:PATH = "$mingw;$env:PATH"
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '' }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$mingw/g++.exe" "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" "-DCM_VERSION=$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build --output-on-failure
+          exit $LASTEXITCODE
+
+      - name: Build installer
+        if: github.ref_type == 'tag'
+        run: |
+          $env:PATH = "$env:IQTA_TOOLS/mingw1510_64/bin;$env:PATH"
+          ./package.ps1 -Version $env:GITHUB_REF_NAME.TrimStart('v')
+
+      - uses: actions/upload-artifact@v6
+        if: github.ref_type == 'tag'
+        with:
+          name: windows
+          path: apps/desktop-qt/build/control-myself-setup-*.exe
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: [server, android]
+    needs: [server, android, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,6 +127,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: android
+          path: dist
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows
           path: dist
 
       - name: Create GitHub release

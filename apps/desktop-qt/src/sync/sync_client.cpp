@@ -145,6 +145,15 @@ void Client::authenticate(const QString &username, const QString &password, bool
     });
 }
 
+void Client::revoke(const QString &token) {
+    if (baseUrl_.isEmpty() || token.isEmpty())
+        return;
+    QNetworkRequest request = jsonRequest(baseUrl_ + "/api/logout", kLoginTimeoutMs);
+    request.setRawHeader("Authorization", "Bearer " + token.toUtf8());
+    QNetworkReply *reply = network_.post(request, QByteArray("{}"));
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+}
+
 void Client::resetCursor() {
     db_.setMeta(kCursorKey, "0");
 }

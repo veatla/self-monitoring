@@ -37,6 +37,8 @@ public:
     // Logs in or registers. The caller stores the token.
     void authenticate(const QString &username, const QString &password, bool registerAccount,
                       LoggedIn done);
+    // Asks the server to revoke a token. Best effort: nothing waits for it.
+    void revoke(const QString &token);
     // Forgets how far this account was pulled.
     void resetCursor();
 

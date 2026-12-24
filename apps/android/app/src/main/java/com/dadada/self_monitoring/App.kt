@@ -37,6 +37,7 @@ class App : Application() {
   val sync by lazy { Sync(db, settings, server) }
   val media by lazy { MediaApi(settings, server) }
   val uploads by lazy { Uploads(this, scope, media, http) }
+  val updater by lazy { Updater(this, scope, http) }
   val galleryLock by lazy { GalleryLock(getSharedPreferences("gallery_lock", MODE_PRIVATE)) }
 
   /** Bumped whenever stored data changes, so open screens reload. */
@@ -78,6 +79,7 @@ class App : Application() {
       listenForChanges(http, SERVER_URL, token) { kind ->
         if (kind == "days" || kind == "all") runCatching { syncNow() }
         if (kind == "media" || kind == "all") mediaChanged.tryEmit(Unit)
+        if (kind.startsWith("release:")) updater.announced(kind.removePrefix("release:"))
       }
     }
   }

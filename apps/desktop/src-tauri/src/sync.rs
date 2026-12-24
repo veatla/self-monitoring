@@ -118,8 +118,22 @@ pub fn authenticate(
 
 pub fn logout(app: &AppHandle) {
     let state = app.state::<AppState>();
-    state.settings.lock().unwrap().sync_token.clear();
+    let token = std::mem::take(&mut state.settings.lock().unwrap().sync_token);
     state.save();
+    if token.is_empty() {
+        return;
+    }
+    // Best effort, off the main thread: logging out works offline too.
+    std::thread::spawn(move || {
+        let url = format!("{}/api/logout", base_url(crate::settings::SERVER_URL));
+        let sent = ureq::post(&url)
+            .timeout(Duration::from_secs(15))
+            .set("Authorization", &format!("Bearer {token}"))
+            .call();
+        if let Err(e) = sent {
+            eprintln!("logout failed: {e}");
+        }
+    });
 }
 
 /// One push + pull round against the server in `settings`. Does nothing when

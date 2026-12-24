@@ -156,6 +156,16 @@ private slots:
         QVERIFY(server.requests.isEmpty());
     }
 
+    void revokeSendsTheToken() {
+        FakeServer server;
+        auto db = Db::open(":memory:");
+        sync::Client client(*db, server.url(), [] { return QString(); });
+        client.revoke("secret");
+        QTRY_VERIFY(!server.requests.isEmpty());
+        QVERIFY(server.requests[0].startsWith("POST /api/logout "));
+        QVERIFY(server.requests[0].contains("Bearer secret"));
+    }
+
     void refreshGivesUpOnASilentServer() {
         FakeServer server;
         server.silent = true;

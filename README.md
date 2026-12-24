@@ -23,6 +23,13 @@
 
 Сборка (из `apps/android`): `gradlew assembleRelease`, установка: `adb install -r app/build/outputs/apk/release/app-release.apk`.
 
+## Обновления
+
+Android и Windows (Qt) при запуске и по сообщению от сервера о новом релизе проверяют последний релиз на GitHub, скачивают новую версию и ставят её:
+
+- Windows: тихо, когда на экране нет окон приложения, не идёт игра и не загружаются файлы. Обновляется только версия, поставленная установщиком `control-myself-setup-vX.Y.Z.exe` из релиза.
+- Android: открывается системная установка, её нужно подтвердить. В первый раз приложение просит разрешить установку обновлений.
+
 ## Структура
 
 - `apps/desktop` - Windows (Tauri), запуск: `bun install`, `bun run desktop dev`

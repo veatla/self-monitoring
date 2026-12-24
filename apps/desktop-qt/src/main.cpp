@@ -6,6 +6,7 @@
 #include "ui/main_window.h"
 #include "ui/settings_page.h"
 #include "ui/theme.h"
+#include "update/auto_update.h"
 #include "win/autostart.h"
 #include "win/session.h"
 
@@ -16,9 +17,12 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 
+#include <algorithm>
+
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("control-myself");
+    app.setApplicationVersion(CM_VERSION);
     app.setQuitOnLastWindowClosed(false);
     ui::applyTheme(app);
 
@@ -154,6 +158,16 @@ int main(int argc, char *argv[]) {
     controller.startSync();
     win::SessionWatcher session([&] { controller.requestExercisesIfDue(); });
     GameWatch watch(controller);
+    // A restart for an update must not interrupt anything.
+    controller.releaseAnnounced = cm::update::start(&app, [&controller] {
+        const QWidgetList widgets = QApplication::topLevelWidgets();
+        const bool onScreen = std::any_of(widgets.cbegin(), widgets.cend(),
+                                          [](const QWidget *w) { return w->isVisible(); });
+        const auto &uploads = controller.uploader().uploads();
+        const bool uploading = std::any_of(uploads.cbegin(), uploads.cend(),
+                                           [](const auto &u) { return u.error.isEmpty(); });
+        return !onScreen && !uploading && !controller.gameRunning();
+    });
 
     return app.exec();
 }

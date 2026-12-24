@@ -47,7 +47,15 @@ class Sync(private val db: Db, private val settings: SettingsStore, private val 
     }
   }
 
+  /** Forgets the token and asks the server to revoke it. Blocking. */
   fun logout() {
+    val token = settings.load().syncToken
     settings.update { it.copy(syncToken = "") }
+    if (token.isEmpty()) return
+    // Best effort: logging out works offline too.
+    try {
+      server.post("logout", JSONObject(), token, timeoutSec = 5)
+    } catch (_: ServerError) {
+    }
   }
 }

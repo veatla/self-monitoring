@@ -26,6 +26,7 @@ public:
     cm::media::Api &mediaApi() { return mediaApi_; }
     cm::media::Uploader &uploader() { return uploader_; }
     cm::Reminders &reminders() { return reminders_; }
+    bool gameRunning() const { return gameRunning_; }
     void setGameRunning(bool running) { gameRunning_ = running; }
     bool overlayBusy() const { return exercises_.isActive() || rest_.isActive(); }
 
@@ -35,6 +36,7 @@ public:
     std::function<void()> daysChanged;
     std::function<void()> accountChanged;
     std::function<void()> mediaChanged;
+    std::function<void(const QString &version)> releaseAnnounced;
     // Registers the hotkeys from settings; returns the ones that were refused.
     std::function<QStringList()> applyHotkeys;
 
